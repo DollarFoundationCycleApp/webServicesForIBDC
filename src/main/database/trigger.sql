@@ -23,12 +23,18 @@ BEGIN
         INSERT INTO log_user_changes (target_user_id, actor_user_id, action)
         VALUES (NEW.user_id, @actor_user_id, 
             IF(NEW.is_admin = 1, 'ADMIN ADDED', 'ADMIN REMOVED'));
+
+        DELETE FROM sessions WHERE user_id = NEW.user_id;
     END IF;
 
     IF NOT (OLD.is_suspended <=> NEW.is_suspended) THEN
         INSERT INTO log_user_changes (target_user_id, actor_user_id, action)
         VALUES (NEW.user_id, @actor_user_id, 
             IF(NEW.is_suspended = 1, 'USER SUSPENDED', 'USER UNSUSPENDED'));
+        
+        IF (NEW.is_suspended = 1) THEN
+            DELETE FROM sessions WHERE user_id = NEW.user_id;
+        END IF;
     END IF;
 END//
 

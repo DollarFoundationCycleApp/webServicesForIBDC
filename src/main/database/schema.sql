@@ -108,7 +108,6 @@ CREATE TABLE IF NOT EXISTS sessions (
     session_id BIGINT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(255) NOT NULL,                   -- Links to users table
     auth_token_hash VARCHAR(255) UNIQUE NOT NULL,    -- Secure hashed token
-    is_admin TINYINT(1) DEFAULT 0 NOT NULL,          -- Admin flag for session holder
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     expires_at TIMESTAMP,                            -- Session expiration time
     FOREIGN KEY (user_id) REFERENCES users(user_id)

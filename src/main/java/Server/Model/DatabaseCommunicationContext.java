@@ -5,6 +5,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -12,6 +15,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLIntegrityConstraintViolationException;
 import java.sql.Statement;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -87,7 +93,7 @@ public class DatabaseCommunicationContext {
             int deviceEventId = incident.getDeviceEventId();
             Location location = incident.getLocation();
 
-            String cityState = getCityState(location.getLatitude(), location.getLongitude());
+            String cityState = LocationModel.getCityState(location.getLatitude(), location.getLongitude());
 
             long incidentId;
             try (PreparedStatement ps = conn.prepareStatement(incidentSql, Statement.RETURN_GENERATED_KEYS)) {
@@ -219,6 +225,24 @@ public class DatabaseCommunicationContext {
         }
         return false;
     }
+
+    public boolean storeSession(String sessionId, String userId, Instant expiresAt) {
+        String sql = "INSERT INTO sessions (user_id, auth_token_hash, expires_at) " +
+            "SELECT user_id, ?, ? FROM users WHERE user_id = ? AND is_suspended = 0";
+
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            ps.setString(1, sha256Hex(sessionId));
+            ps.setTimestamp(2, Timestamp.from(expiresAt));
+            ps.setString(3, userId);
+            return ps.executeUpdate() > 0;            
+        } catch (SQLException e) {
+            System.err.println("Error storing session: " + e.getMessage());
+            return false;
+        }
+    }
+
 
     /**
      * Get all incidents for a specific user.
@@ -393,6 +417,47 @@ public class DatabaseCommunicationContext {
         return photos;
     }
 
+    public Map<String, Object> getSession(String sessionId) {
+        String sql = "SELECT u.user_id, u.username_or_email, u.is_admin, u.is_superadmin FROM sessions s " +
+                "JOIN users u ON s.user_id = u.user_id " +
+                "WHERE auth_token_hash = ? AND expires_at > CURRENT_TIMESTAMP AND u.is_suspended = 0";
+
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            ps.setString(1, sha256Hex(sessionId));
+
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return null;
+                }
+                Map<String, Object> session = new HashMap<>();
+                session.put("user_id", rs.getString("user_id"));
+                session.put("username_or_email", rs.getString("username_or_email"));
+                session.put("isAdmin", rs.getBoolean("is_admin"));
+                session.put("isSuperadmin", rs.getBoolean("is_superadmin"));
+                return session;
+            }
+        } catch (SQLException e) {
+            System.err.println("Error fetching session: " + e.getMessage());
+            return null;
+        }
+    }
+
+    public boolean deleteSession(String sessionId) {
+        String sql = "DELETE FROM sessions WHERE auth_token_hash = ?";
+
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            ps.setString(1, sha256Hex(sessionId));
+            return ps.executeUpdate() > 0;
+        } catch (SQLException e) {
+            System.err.println("Error deleting session: " + e.getMessage());
+            return false;
+        }
+    }
+
     public enum CreateUserResult {
         CREATED,
         DUPLICATE,
@@ -502,51 +567,24 @@ public class DatabaseCommunicationContext {
         return models;
     }
 
-    public static String getCityState(double latitude, double longitude) {
-        String cityState = "";
-
-        try {
-            HttpClient client = HttpClient.newHttpClient();
-
-            HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create("https://geocoding.geo.census.gov/geocoder/geographies/coordinates?x=" + longitude + "&y=" + latitude + "&benchmark=4&vintage=4&format=json"))
-                .build();
-                HttpResponse<String> response = client.send(request, BodyHandlers.ofString());
-                
-                if(response.statusCode() == 200) {
-                    JSONObject responseBody = new JSONObject(response.body());
-
-                    String city = responseBody.getJSONObject("result")
-                        .getJSONObject("geographies")
-                        .getJSONArray("Incorporated Places").getJSONObject(0)
-                        .getString("BASENAME");
-
-                    String state = responseBody.getJSONObject("result")
-                        .getJSONObject("geographies")
-                        .getJSONArray("States").getJSONObject(0)
-                        .getString("STUSAB");
-
-                    cityState = city + ", " + state;
-
-                } else {
-                    System.out.println("HTTP ERROR: " + response.statusCode());
-                }
-        } catch (Exception e) {
-            System.out.println("Error getting location: " + e.getMessage());
-            cityState = LocationModel.nearestCity(latitude, longitude);
-        }
-
-        return cityState;
-    }
-
-
-
     private static boolean hasVehicleData(OffenderVehicle vehicle) {
         return !vehicle.getLicensePlate().isEmpty()
                 || !vehicle.getStateOrRegion().isEmpty()
                 || !vehicle.getVehicleMake().isEmpty()
                 || !vehicle.getVehicleModel().isEmpty()
                 || !vehicle.getVehicleColor().isEmpty();
+    }
+
+    private static String sha256Hex(String value) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) sb.append(String.format("%02x", b));
+            return sb.toString();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static void rollbackQuietly(Connection conn) {

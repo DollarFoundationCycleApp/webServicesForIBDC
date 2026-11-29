@@ -2,24 +2,24 @@ package Server.Controller;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-
+    
 import Server.Model.DatabaseCommunicationContext;
 
 public class AuthenticationController {
-    private static final ConcurrentHashMap<String, Session> activeSessions = new ConcurrentHashMap<>();
-
     private static final String MOCK_USER = "admin";
     private static final String MOCK_PASSWORD_HASH = hashPassword("password");
 
+    public static final Duration SESSION_LIFETIME = Duration.ofHours(8);
     /** Shortest password accepted when a new account is created. */
     public static final int MIN_PASSWORD_LENGTH = 8;
 
     /** The account a session token belongs to. */
-    public record Session(String userId, String username, boolean isAdmin) {
+    public record Session(String userId, String username, boolean isAdmin, boolean isSuperadmin) {
     }
 
     public enum RegisterStatus {
@@ -66,13 +66,12 @@ public class AuthenticationController {
                 if (Boolean.TRUE.equals(user.get("is_suspended"))) {
                     return "suspended";
                 }
-                return createSession(String.valueOf(user.get("user_id")), text(user.get("username_or_email")),
-                        Boolean.TRUE.equals(user.get("is_admin")));
+                return createSession(db, String.valueOf(user.get("user_id")));
             }
         }
 
         if (MOCK_USER.equals(identifier) && MOCK_PASSWORD_HASH.equals(hashPassword(password))) {
-            return createSession(MOCK_USER, MOCK_USER, true);
+            return createSession(db, MOCK_USER);
         }
         return null;
     }
@@ -107,13 +106,12 @@ public class AuthenticationController {
                 if (!normalizedHash.equalsIgnoreCase(storedHash)) {
                     return null;
                 }
-                return createSession(String.valueOf(user.get("user_id")), text(user.get("username_or_email")),
-                        Boolean.TRUE.equals(user.get("is_admin")));
+                return createSession(db, String.valueOf(user.get("user_id")));
             }
         }
 
         if (MOCK_USER.equals(identifier) && MOCK_PASSWORD_HASH.equals(normalizedHash)) {
-            return createSession(MOCK_USER, MOCK_USER, true);
+            return createSession(db, MOCK_USER);
         }
         return null;
     }
@@ -154,8 +152,14 @@ public class AuthenticationController {
                     "That username or email is already registered.");
             case ERROR -> new RegisterResult(RegisterStatus.UNAVAILABLE, null,
                     "The account could not be saved. Please try again.");
-            case CREATED -> new RegisterResult(RegisterStatus.SUCCESS,
-                    createSession(userId, cleanUsername, false), "Account created.");
+            case CREATED -> {
+                String sesionId = createSession(db, userId);
+                if (sesionId == null) {
+                    yield new RegisterResult(RegisterStatus.UNAVAILABLE, null,
+                    "The account could not be saved. Please try again.");
+                }
+                yield new RegisterResult(RegisterStatus.SUCCESS, sesionId, "Account created.");
+            }
         };
     }
 
@@ -163,39 +167,52 @@ public class AuthenticationController {
         return value == null ? "" : value.toString();
     }
 
-    private static String createSession(String userId, String username, boolean isAdmin) {
+    private static String createSession(DatabaseCommunicationContext db, String userId) {
         String sessionId = UUID.randomUUID().toString();
-        activeSessions.put(sessionId, new Session(userId, username, isAdmin));
-        return sessionId;
+        Instant expiresAt = Instant.now().plus(SESSION_LIFETIME);
+
+        boolean created = db.storeSession(sessionId, userId, expiresAt);
+
+        if (created) {
+            return sessionId;
+        }
+        return null;
     }
 
     /** Details of the signed-in account, or null for an unknown token. */
-    public static Session getSession(String sessionId) {
-        return sessionId == null ? null : activeSessions.get(sessionId);
-    }
-
-    public static boolean isValidSession(String sessionId) {
-        return sessionId != null && activeSessions.containsKey(sessionId);
-    }
-
-    public static String getUserID(String sessionId) {
+    public static Session getSession(DatabaseCommunicationContext db, String sessionId) {
         if (sessionId == null || sessionId.isEmpty()) return null;
+        Map<String, Object> session = db.getSession(sessionId);
+        if (session != null) {
+            return new Session(
+                text(session.get("user_id")), 
+                text(session.get("username_or_email")), 
+                Boolean.TRUE.equals(session.get("isAdmin")), 
+                Boolean.TRUE.equals(session.get("isSuperadmin")));
+        }
+        return null;
+    }
 
-        Session session = activeSessions.get(sessionId);
-        return session.userId;
+    public static boolean isValidSession(DatabaseCommunicationContext db, String sessionId) {
+        if (sessionId == null || sessionId.isEmpty()) return false;
+        return db.getSession(sessionId) != null;
+    }
+
+    public static String getUserID(DatabaseCommunicationContext db, String sessionId) {
+        if (sessionId == null || sessionId.isEmpty()) return null;
+        Map<String, Object> session = db.getSession(sessionId);
+        if (session != null) return text(session.get("user_id"));
+        return null;
     }
 
     /** True only for sessions that belong to an admin account. */
-    public static boolean isAdminSession(String sessionId) {
-        Session session = getSession(sessionId);
+    public static boolean isAdminSession(DatabaseCommunicationContext db, String sessionId) {
+        Session session = getSession(db, sessionId);
         return session != null && session.isAdmin();
     }
 
-    public static boolean logout(String sessionId) {
-        if (sessionId != null) {
-            activeSessions.remove(sessionId);
-            return true;
-        }
-        return false;
+    public static boolean logout(DatabaseCommunicationContext db, String sessionId) {
+        if (sessionId == null || sessionId.isEmpty()) return false;
+        return db.deleteSession(sessionId);
     }
 }

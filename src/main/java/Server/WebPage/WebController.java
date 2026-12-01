@@ -125,6 +125,22 @@ public class WebController {
         model.addAttribute("currentUsername", user != null ? user.username() : "");
         model.addAttribute("currentFullName", user != null ? user.fullName() : "");
         model.addAttribute("currentUserIsAdmin", user != null && user.isAdmin());
+
+        boolean hasUnreadNotifications = false;
+        boolean notificationDotEnabled = true;
+        if (user != null && db != null) {
+            hasUnreadNotifications = db.hasUnreadNotifications(user.userId());
+            notificationDotEnabled = db.isNotificationDotEnabled(user.userId());
+        }
+        if (user != null && user.isAdmin() && !UNREAD_BUG_REPORTS.isEmpty()) {
+            hasUnreadNotifications = true;
+            if (db == null) {
+                notificationDotEnabled = true;
+            }
+        }
+        model.addAttribute("hasUnreadNotifications", hasUnreadNotifications);
+        model.addAttribute("notificationDotEnabled", notificationDotEnabled);
+        model.addAttribute("showNotificationDot", hasUnreadNotifications && notificationDotEnabled);
     }
 
     /**
@@ -536,7 +552,11 @@ public class WebController {
                 .findFirst()
                 .orElse(null);
         if (target != null && db != null && data.databaseIds().contains(target.incidentId())) {
+            String ownerId = data.owners().get(target.incidentId());
             db.deleteIncident(Long.parseLong(target.incidentId()), AuthenticationController.getUserID(session));
+            if (ownerId != null) {
+                db.createNotification(ownerId, "An incident you reported (ID " + target.incidentId() + ") was deleted.", "incident_deleted");
+            }
         }
         return "redirect:/incident"; }
 
@@ -928,6 +948,43 @@ public class WebController {
         model.addAttribute("fullName", fullName);
         model.addAttribute("accountFullName", fullName);
         model.addAttribute("currentFullName", fullName);
+
+        List<Map<String, Object>> notifications = new ArrayList<>();
+        boolean hasUnreadNotifications = false;
+        boolean notificationDotEnabled = true;
+        if (sess != null && db != null) {
+            notifications = db.getNotificationsByUser(sess.userId());
+            hasUnreadNotifications = db.hasUnreadNotifications(sess.userId());
+            notificationDotEnabled = db.isNotificationDotEnabled(sess.userId());
+            db.markAllNotificationsViewed(sess.userId());
+        }
+        if (sess != null && sess.isAdmin()) {
+            List<String> unreadBugs = new ArrayList<>(UNREAD_BUG_REPORTS);
+            List<String> seenBugs = new ArrayList<>(SEEN_BUG_REPORTS);
+            for (String bug : unreadBugs) {
+                Map<String, Object> n = new HashMap<>();
+                n.put("message", "Bug reported: " + bug);
+                n.put("is_viewed", false);
+                n.put("viewed", false);
+                notifications.add(0, n);
+                hasUnreadNotifications = true;
+            }
+            for (String bug : seenBugs) {
+                Map<String, Object> n = new HashMap<>();
+                n.put("message", "Bug reported: " + bug);
+                n.put("is_viewed", true);
+                n.put("viewed", true);
+                notifications.add(n);
+            }
+            if (!unreadBugs.isEmpty()) {
+                SEEN_BUG_REPORTS.addAll(UNREAD_BUG_REPORTS);
+                UNREAD_BUG_REPORTS.clear();
+            }
+        }
+        model.addAttribute("notifications", notifications);
+        model.addAttribute("hasUnreadNotifications", hasUnreadNotifications);
+        model.addAttribute("notificationDotEnabled", notificationDotEnabled);
+        model.addAttribute("showNotificationDot", false);
         return "settingsView";
     }
 
@@ -1058,11 +1115,21 @@ public class WebController {
     private static final int MAX_BUG_REPORTS = 500;
     private static final int MAX_BUG_REPORT_LENGTH = 2000;
     private static final List<String> BUG_REPORTS = java.util.Collections.synchronizedList(new ArrayList<>());
+    private static final List<String> UNREAD_BUG_REPORTS = new ArrayList<>();
+    private static final List<String> SEEN_BUG_REPORTS = new ArrayList<>();
 
     public static List<String> getBugReports() {
         synchronized (BUG_REPORTS) {
             return List.copyOf(BUG_REPORTS);
         }
+    }
+
+    public static List<String> getUnreadBugReports() {
+        return UNREAD_BUG_REPORTS;
+    }
+
+    public static List<String> getSeenBugReports() {
+        return SEEN_BUG_REPORTS;
     }
 
     @PostMapping({"/settings/bug-report", "/settings/report-bug", "/settings/bug"})
@@ -1097,6 +1164,18 @@ public class WebController {
         }
         if (!text.isEmpty() && BUG_REPORTS.size() < MAX_BUG_REPORTS) {
             BUG_REPORTS.add(text);
+            if (db != null) {
+                List<String> adminIds = db.getAdminUserIds();
+                if (!adminIds.isEmpty()) {
+                    for (String adminId : adminIds) {
+                        db.createNotification(adminId, "Bug reported: " + text, "bug");
+                    }
+                } else {
+                    UNREAD_BUG_REPORTS.add(text);
+                }
+            } else {
+                UNREAD_BUG_REPORTS.add(text);
+            }
         }
         return "redirect:/settings";
     }
@@ -1119,6 +1198,89 @@ public class WebController {
 
     public String reportIssue(String session, String bugReport) {
         return reportBug(session, bugReport, null);
+    }
+
+    @PostMapping({"/settings/notification-dot", "/settings/notifications/dot"})
+    public String updateNotificationDotForm(@CookieValue(value = "SESSION", required = false) String session,
+                                           @RequestParam(required = false) Boolean enabled,
+                                           @RequestParam(required = false) String notificationDotEnabled,
+                                           Model model) {
+        boolean value = enabled != null;
+        if (notificationDotEnabled != null) {
+            value = "true".equalsIgnoreCase(notificationDotEnabled)
+                    || "on".equalsIgnoreCase(notificationDotEnabled)
+                    || "1".equals(notificationDotEnabled);
+        }
+        if (enabled != null) {
+            value = enabled;
+        }
+        return updateNotificationDotEnabled(session, value, model);
+    }
+
+    public String updateNotificationDotEnabled(String session, boolean enabled) {
+        return updateNotificationDotEnabled(session, enabled, null);
+    }
+
+    public String updateNotificationDotEnabled(String session, boolean enabled, Model model) {
+        if (!AuthenticationController.isValidSession(session)) {
+            return "redirect:/login";
+        }
+        if (db != null) {
+            AuthenticationController.Session sess = AuthenticationController.getSession(session);
+            if (sess != null) {
+                db.updateNotificationDotEnabled(sess.userId(), enabled);
+            }
+        }
+        return "redirect:/settings";
+    }
+
+    public String toggleNotificationDot(String session, boolean enabled) {
+        return updateNotificationDotEnabled(session, enabled, null);
+    }
+
+    @PostMapping({"/settings/notifications/delete", "/settings/notifications/{id}/delete",
+            "/settings/notification/delete", "/settings/notification/{id}/delete"})
+    public String deleteNotificationForm(@CookieValue(value = "SESSION", required = false) String session,
+                                        @PathVariable(required = false) Long id,
+                                        @RequestParam(required = false) Long notificationId,
+                                        @RequestParam(required = false) String message,
+                                        Model model) {
+        Long targetId = id != null ? id : notificationId;
+        return deleteNotification(session, targetId, message, model);
+    }
+
+    public String deleteNotification(String session, Long notificationId) {
+        return deleteNotification(session, notificationId, null, null);
+    }
+
+    public String deleteNotification(String session, Long notificationId, String message) {
+        return deleteNotification(session, notificationId, message, null);
+    }
+
+    public String deleteNotification(String session, Long notificationId, String message, Model model) {
+        if (!AuthenticationController.isValidSession(session)) {
+            return "redirect:/login";
+        }
+        String bugText = message != null && message.startsWith("Bug reported: ")
+                ? message.substring("Bug reported: ".length()) : message;
+        UNREAD_BUG_REPORTS.remove(bugText);
+        SEEN_BUG_REPORTS.remove(bugText);
+
+        if (db != null) {
+            AuthenticationController.Session sess = AuthenticationController.getSession(session);
+            if (sess != null && notificationId != null && notificationId > 0) {
+                db.deleteNotification(sess.userId(), notificationId);
+            }
+        }
+        return "redirect:/settings";
+    }
+
+    public String removeNotification(String session, Long notificationId) {
+        return deleteNotification(session, notificationId, null, null);
+    }
+
+    public String removeNotification(String session, Long notificationId, String message) {
+        return deleteNotification(session, notificationId, message, null);
     }
 }
 

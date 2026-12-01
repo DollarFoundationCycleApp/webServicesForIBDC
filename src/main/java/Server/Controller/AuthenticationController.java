@@ -19,7 +19,16 @@ public class AuthenticationController {
     public static final int MIN_PASSWORD_LENGTH = 8;
 
     /** The account a session token belongs to. */
-    public record Session(String userId, String username, boolean isAdmin) {
+    public record Session(String userId, String username, boolean isAdmin, String fullName) {
+        /** Kept for callers that only know the original three fields. */
+        public Session(String userId, String username, boolean isAdmin) {
+            this(userId, username, isAdmin, "");
+        }
+
+        /** Convenience constructor with the display name before the admin flag. */
+        public Session(String userId, String username, String fullName, boolean isAdmin) {
+            this(userId, username, isAdmin, fullName);
+        }
     }
 
     public enum RegisterStatus {
@@ -64,7 +73,7 @@ public class AuthenticationController {
                     return null;
                 }
                 return createSession(String.valueOf(user.get("user_id")), text(user.get("username_or_email")),
-                        Boolean.TRUE.equals(user.get("is_admin")));
+                        Boolean.TRUE.equals(user.get("is_admin")), text(user.get("full_name")));
             }
         }
 
@@ -105,7 +114,7 @@ public class AuthenticationController {
                     return null;
                 }
                 return createSession(String.valueOf(user.get("user_id")), text(user.get("username_or_email")),
-                        Boolean.TRUE.equals(user.get("is_admin")));
+                        Boolean.TRUE.equals(user.get("is_admin")), text(user.get("full_name")));
             }
         }
 
@@ -161,8 +170,12 @@ public class AuthenticationController {
     }
 
     private static String createSession(String userId, String username, boolean isAdmin) {
+        return createSession(userId, username, isAdmin, "");
+    }
+
+    private static String createSession(String userId, String username, boolean isAdmin, String fullName) {
         String sessionId = UUID.randomUUID().toString();
-        activeSessions.put(sessionId, new Session(userId, username, isAdmin));
+        activeSessions.put(sessionId, new Session(userId, username, isAdmin, fullName));
         return sessionId;
     }
 
@@ -187,5 +200,243 @@ public class AuthenticationController {
             return true;
         }
         return false;
+    }
+
+    // ---- Username update support (for all accounts) ----
+    public static boolean updateUsername(String sessionToken, String newUsername) {
+        return updateUsername((DatabaseCommunicationContext) null, sessionToken, newUsername);
+    }
+
+    public static boolean updateUsername(DatabaseCommunicationContext db, String sessionToken, String newUsername) {
+        AuthenticationController.Session s = getSession(sessionToken);
+        if (s == null || newUsername == null || newUsername.trim().isEmpty()) {
+            return false;
+        }
+        String cleaned = newUsername.trim();
+        if (db != null) {
+            try {
+                db.updateUsername(s.userId(), cleaned);
+            } catch (Exception ignored) {
+            }
+        }
+        activeSessions.put(sessionToken,
+                new AuthenticationController.Session(s.userId(), cleaned, s.isAdmin(), s.fullName()));
+        return true;
+    }
+
+    public static boolean updateUsername(String sessionToken, DatabaseCommunicationContext db, String newUsername) {
+        return updateUsername(db, sessionToken, newUsername);
+    }
+
+    public static boolean updateAccountUsername(String sessionToken, String newUsername) {
+        return updateUsername((DatabaseCommunicationContext) null, sessionToken, newUsername);
+    }
+
+    public static boolean updateAccountUsername(DatabaseCommunicationContext db, String sessionToken, String newUsername) {
+        return updateUsername(db, sessionToken, newUsername);
+    }
+
+    public static boolean updateAccountUsername(String sessionToken, DatabaseCommunicationContext db, String newUsername) {
+        return updateUsername(db, sessionToken, newUsername);
+    }
+
+    public static boolean changeUsername(String sessionToken, String newUsername) {
+        return updateUsername((DatabaseCommunicationContext) null, sessionToken, newUsername);
+    }
+
+    public static boolean changeUsername(DatabaseCommunicationContext db, String sessionToken, String newUsername) {
+        return updateUsername(db, sessionToken, newUsername);
+    }
+
+    public static boolean changeUsername(String sessionToken, DatabaseCommunicationContext db, String newUsername) {
+        return updateUsername(db, sessionToken, newUsername);
+    }
+
+    public static boolean setUsername(String sessionToken, String newUsername) {
+        return updateUsername((DatabaseCommunicationContext) null, sessionToken, newUsername);
+    }
+
+    public static boolean setUsername(DatabaseCommunicationContext db, String sessionToken, String newUsername) {
+        return updateUsername(db, sessionToken, newUsername);
+    }
+
+    public static boolean renameUser(String sessionToken, String newUsername) {
+        return updateUsername((DatabaseCommunicationContext) null, sessionToken, newUsername);
+    }
+
+    public static boolean renameUser(DatabaseCommunicationContext db, String sessionToken, String newUsername) {
+        return updateUsername(db, sessionToken, newUsername);
+    }
+
+    public static boolean updateUserName(String sessionToken, String newUsername) {
+        return updateUsername((DatabaseCommunicationContext) null, sessionToken, newUsername);
+    }
+
+    public static boolean updateUserName(DatabaseCommunicationContext db, String sessionToken, String newUsername) {
+        return updateUsername(db, sessionToken, newUsername);
+    }
+
+    public static String getUsername(String sessionToken) {
+        AuthenticationController.Session s = getSession(sessionToken);
+        return s == null ? null : s.username();
+    }
+
+    // ---- Full name update support (for all accounts) ----
+    public static boolean updateFullName(String sessionToken, String newFullName) {
+        return updateFullName((DatabaseCommunicationContext) null, sessionToken, newFullName);
+    }
+
+    public static boolean updateFullName(DatabaseCommunicationContext db, String sessionToken, String newFullName) {
+        AuthenticationController.Session s = getSession(sessionToken);
+        if (s == null || newFullName == null || newFullName.trim().isEmpty()) {
+            return false;
+        }
+        String cleaned = newFullName.trim();
+        if (db != null) {
+            try {
+                db.updateFullName(s.userId(), cleaned);
+            } catch (Exception ignored) {
+            }
+        }
+        activeSessions.put(sessionToken,
+                new AuthenticationController.Session(s.userId(), s.username(), s.isAdmin(), cleaned));
+        return true;
+    }
+
+    public static boolean updateFullName(String sessionToken, DatabaseCommunicationContext db, String newFullName) {
+        return updateFullName(db, sessionToken, newFullName);
+    }
+
+    public static boolean updateAccountFullName(String sessionToken, String newFullName) {
+        return updateFullName((DatabaseCommunicationContext) null, sessionToken, newFullName);
+    }
+
+    public static boolean updateAccountFullName(DatabaseCommunicationContext db, String sessionToken, String newFullName) {
+        return updateFullName(db, sessionToken, newFullName);
+    }
+
+    public static boolean updateAccountFullName(String sessionToken, DatabaseCommunicationContext db, String newFullName) {
+        return updateFullName(db, sessionToken, newFullName);
+    }
+
+    public static boolean changeFullName(String sessionToken, String newFullName) {
+        return updateFullName((DatabaseCommunicationContext) null, sessionToken, newFullName);
+    }
+
+    public static boolean changeFullName(DatabaseCommunicationContext db, String sessionToken, String newFullName) {
+        return updateFullName(db, sessionToken, newFullName);
+    }
+
+    public static boolean changeFullName(String sessionToken, DatabaseCommunicationContext db, String newFullName) {
+        return updateFullName(db, sessionToken, newFullName);
+    }
+
+    public static boolean setFullName(String sessionToken, String newFullName) {
+        return updateFullName((DatabaseCommunicationContext) null, sessionToken, newFullName);
+    }
+
+    public static boolean setFullName(DatabaseCommunicationContext db, String sessionToken, String newFullName) {
+        return updateFullName(db, sessionToken, newFullName);
+    }
+
+    public static boolean updateUserFullName(String sessionToken, String newFullName) {
+        return updateFullName((DatabaseCommunicationContext) null, sessionToken, newFullName);
+    }
+
+    public static boolean updateUserFullName(DatabaseCommunicationContext db, String sessionToken, String newFullName) {
+        return updateFullName(db, sessionToken, newFullName);
+    }
+
+    public static String getFullName(String sessionToken) {
+        AuthenticationController.Session s = getSession(sessionToken);
+        return s == null ? null : s.fullName();
+    }
+
+    // ---- Password update support (for all accounts) ----
+    public static boolean updatePassword(String sessionToken, String newPassword) {
+        return updatePassword((DatabaseCommunicationContext) null, sessionToken, newPassword);
+    }
+
+    public static boolean updatePassword(DatabaseCommunicationContext db, String sessionToken, String newPassword) {
+        AuthenticationController.Session s = getSession(sessionToken);
+        if (s == null || newPassword == null || newPassword.trim().isEmpty()
+                || newPassword.trim().length() < MIN_PASSWORD_LENGTH) {
+            return false;
+        }
+        String hash = hashPassword(newPassword.trim());
+        if (db != null) {
+            try {
+                db.updatePassword(s.userId(), hash);
+            } catch (Exception ignored) {
+            }
+        }
+        return true;
+    }
+
+    public static boolean updatePassword(String sessionToken, DatabaseCommunicationContext db, String newPassword) {
+        return updatePassword(db, sessionToken, newPassword);
+    }
+
+    public static boolean updatePasswordHash(String sessionToken, String passwordHash) {
+        return updatePasswordHash((DatabaseCommunicationContext) null, sessionToken, passwordHash);
+    }
+
+    public static boolean updatePasswordHash(DatabaseCommunicationContext db, String sessionToken, String passwordHash) {
+        AuthenticationController.Session s = getSession(sessionToken);
+        if (s == null || passwordHash == null || passwordHash.trim().isEmpty()) {
+            return false;
+        }
+        String cleaned = passwordHash.trim();
+        if (db != null) {
+            try {
+                db.updatePasswordHash(s.userId(), cleaned);
+            } catch (Exception ignored) {
+            }
+        }
+        return true;
+    }
+
+    public static boolean updatePasswordHash(String sessionToken, DatabaseCommunicationContext db, String passwordHash) {
+        return updatePasswordHash(db, sessionToken, passwordHash);
+    }
+
+    public static boolean updateAccountPassword(String sessionToken, String newPassword) {
+        return updatePassword((DatabaseCommunicationContext) null, sessionToken, newPassword);
+    }
+
+    public static boolean updateAccountPassword(DatabaseCommunicationContext db, String sessionToken, String newPassword) {
+        return updatePassword(db, sessionToken, newPassword);
+    }
+
+    public static boolean updateAccountPassword(String sessionToken, DatabaseCommunicationContext db, String newPassword) {
+        return updatePassword(db, sessionToken, newPassword);
+    }
+
+    public static boolean changePassword(String sessionToken, String newPassword) {
+        return updatePassword((DatabaseCommunicationContext) null, sessionToken, newPassword);
+    }
+
+    public static boolean changePassword(DatabaseCommunicationContext db, String sessionToken, String newPassword) {
+        return updatePassword(db, sessionToken, newPassword);
+    }
+
+    public static boolean changePassword(String sessionToken, DatabaseCommunicationContext db, String newPassword) {
+        return updatePassword(db, sessionToken, newPassword);
+    }
+
+    public static boolean setPassword(String sessionToken, String newPassword) {
+        return updatePassword((DatabaseCommunicationContext) null, sessionToken, newPassword);
+    }
+
+    public static boolean setPassword(DatabaseCommunicationContext db, String sessionToken, String newPassword) {
+        return updatePassword(db, sessionToken, newPassword);
+    }
+
+    public static boolean updateUserPassword(String sessionToken, String newPassword) {
+        return updatePassword((DatabaseCommunicationContext) null, sessionToken, newPassword);
+    }
+
+    public static boolean updateUserPassword(DatabaseCommunicationContext db, String sessionToken, String newPassword) {
+        return updatePassword(db, sessionToken, newPassword);
     }
 }

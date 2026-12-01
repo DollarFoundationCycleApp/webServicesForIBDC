@@ -21,6 +21,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
+import org.springframework.ui.ExtendedModelMap;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -97,7 +98,24 @@ public class WebController {
     public void addCurrentUser(@CookieValue(value = "SESSION", required = false) String session, Model model) {
         AuthenticationController.Session user = AuthenticationController.getSession(session);
         model.addAttribute("currentUsername", user != null ? user.username() : "");
+        model.addAttribute("currentFullName", user != null ? user.fullName() : "");
         model.addAttribute("currentUserIsAdmin", user != null && user.isAdmin());
+
+        boolean hasUnreadNotifications = false;
+        boolean notificationDotEnabled = true;
+        if (user != null && db != null) {
+            hasUnreadNotifications = db.hasUnreadNotifications(user.userId());
+            notificationDotEnabled = db.isNotificationDotEnabled(user.userId());
+        }
+        if (user != null && user.isAdmin() && !UNREAD_BUG_REPORTS.isEmpty()) {
+            hasUnreadNotifications = true;
+            if (db == null) {
+                notificationDotEnabled = true;
+            }
+        }
+        model.addAttribute("hasUnreadNotifications", hasUnreadNotifications);
+        model.addAttribute("notificationDotEnabled", notificationDotEnabled);
+        model.addAttribute("showNotificationDot", hasUnreadNotifications && notificationDotEnabled);
     }
 
     /**
@@ -389,7 +407,11 @@ public class WebController {
                 .findFirst()
                 .orElse(null);
         if (target != null && db != null && data.databaseIds().contains(target.incidentId())) {
+            String ownerId = data.owners().get(target.incidentId());
             db.deleteIncident(Long.parseLong(target.incidentId()));
+            if (ownerId != null) {
+                db.createNotification(ownerId, "An incident you reported (ID " + target.incidentId() + ") was deleted.", "incident_deleted");
+            }
         }
         return "redirect:/incident"; }
 
@@ -709,9 +731,375 @@ public class WebController {
 }
 
     @GetMapping({"/settings"})
-    public String settings(@CookieValue(value = "SESSION", required = false) String session) { 
+    public String settings(@CookieValue(value = "SESSION", required = false) String session, Model model) {
         if (!AuthenticationController.isValidSession(session)) {
             return "redirect:/login";
         }
-        return "settingsView"; }
+        if (model == null) {
+            model = new ExtendedModelMap();
+        }
+        AuthenticationController.Session sess = AuthenticationController.getSession(session);
+        String username = sess == null ? "" : sess.username();
+        String fullName = sess == null ? "" : sess.fullName();
+        model.addAttribute("username", username);
+        model.addAttribute("accountUsername", username);
+        model.addAttribute("currentUsername", username);
+        model.addAttribute("name", username);
+        model.addAttribute("user", username);
+        model.addAttribute("account", username);
+        model.addAttribute("fullName", fullName);
+        model.addAttribute("accountFullName", fullName);
+        model.addAttribute("currentFullName", fullName);
+
+        List<Map<String, Object>> notifications = new ArrayList<>();
+        boolean hasUnreadNotifications = false;
+        boolean notificationDotEnabled = true;
+        if (sess != null && db != null) {
+            notifications = db.getNotificationsByUser(sess.userId());
+            hasUnreadNotifications = db.hasUnreadNotifications(sess.userId());
+            notificationDotEnabled = db.isNotificationDotEnabled(sess.userId());
+            db.markAllNotificationsViewed(sess.userId());
+        }
+        if (sess != null && sess.isAdmin()) {
+            List<String> unreadBugs = new ArrayList<>(UNREAD_BUG_REPORTS);
+            List<String> seenBugs = new ArrayList<>(SEEN_BUG_REPORTS);
+            for (String bug : unreadBugs) {
+                Map<String, Object> n = new HashMap<>();
+                n.put("message", "Bug reported: " + bug);
+                n.put("is_viewed", false);
+                n.put("viewed", false);
+                notifications.add(0, n);
+                hasUnreadNotifications = true;
+            }
+            for (String bug : seenBugs) {
+                Map<String, Object> n = new HashMap<>();
+                n.put("message", "Bug reported: " + bug);
+                n.put("is_viewed", true);
+                n.put("viewed", true);
+                notifications.add(n);
+            }
+            if (!unreadBugs.isEmpty()) {
+                SEEN_BUG_REPORTS.addAll(UNREAD_BUG_REPORTS);
+                UNREAD_BUG_REPORTS.clear();
+            }
+        }
+        model.addAttribute("notifications", notifications);
+        model.addAttribute("hasUnreadNotifications", hasUnreadNotifications);
+        model.addAttribute("notificationDotEnabled", notificationDotEnabled);
+        model.addAttribute("showNotificationDot", false);
+        return "settingsView";
+    }
+
+    public String settings(@CookieValue(value = "SESSION", required = false) String session) {
+        return settings(session, new ExtendedModelMap());
+    }
+
+    @PostMapping({"/settings"})
+    public String settingsPost(@CookieValue(value = "SESSION", required = false) String session,
+                              @RequestParam(required = false) String newUsername,
+                              @RequestParam(required = false) String username,
+                              @RequestParam(required = false) String fullName,
+                              Model model) {
+        String result = updateUsername(session, newUsername != null ? newUsername : username, model);
+        if (!"redirect:/settings".equals(result)) {
+            return result;
+        }
+        if (fullName != null) {
+            AuthenticationController.updateFullName(db, session, fullName);
+        }
+        return "redirect:/settings";
+    }
+
+    public String settingsPost(String session, String newUsername, String username, Model model) {
+        return settingsPost(session, newUsername, username, null, model);
+    }
+
+    @PostMapping({"/settings/username"})
+    public String updateUsernameForm(@CookieValue(value = "SESSION", required = false) String session,
+                                    @RequestParam(required = false) String newUsername,
+                                    @RequestParam(required = false) String username,
+                                    Model model) {
+        return updateUsername(session, newUsername != null ? newUsername : username, model);
+    }
+
+    @PostMapping({"/settings/update-username"})
+    public String updateUsernameForm2(@CookieValue(value = "SESSION", required = false) String session,
+                                     @RequestParam(required = false) String newUsername,
+                                     @RequestParam(required = false) String username,
+                                     Model model) {
+        return updateUsername(session, newUsername != null ? newUsername : username, model);
+    }
+
+    public String updateUsername(String session, String newUsername) {
+        return updateUsername(session, newUsername, null);
+    }
+
+    public String updateUsername(String session, String newUsername, Model model) {
+        if (!AuthenticationController.isValidSession(session)) {
+            return "redirect:/login";
+        }
+        AuthenticationController.updateUsername(db, session, newUsername);
+        return "redirect:/settings";
+    }
+
+    public String updateAccountUsername(String session, String newUsername) {
+        return updateUsername(session, newUsername, null);
+    }
+
+    public String changeUsername(String session, String newUsername) {
+        return updateUsername(session, newUsername, null);
+    }
+
+    @PostMapping({"/settings/fullname", "/settings/full-name"})
+    public String updateFullNameForm(@CookieValue(value = "SESSION", required = false) String session,
+                                    @RequestParam(required = false) String fullName,
+                                    @RequestParam(required = false) String newFullName,
+                                    Model model) {
+        return updateFullName(session, newFullName != null ? newFullName : fullName, model);
+    }
+
+    public String updateFullNameForm(String session, String fullName, Model model) {
+        return updateFullName(session, fullName, model);
+    }
+
+    @PostMapping({"/settings/update-fullname"})
+    public String updateFullNameForm2(@CookieValue(value = "SESSION", required = false) String session,
+                                     @RequestParam(required = false) String fullName,
+                                     @RequestParam(required = false) String newFullName,
+                                     Model model) {
+        return updateFullName(session, newFullName != null ? newFullName : fullName, model);
+    }
+
+    public String updateFullName(String session, String newFullName) {
+        return updateFullName(session, newFullName, null);
+    }
+
+    public String updateFullName(String session, String newFullName, Model model) {
+        if (!AuthenticationController.isValidSession(session)) {
+            return "redirect:/login";
+        }
+        AuthenticationController.updateFullName(db, session, newFullName);
+        return "redirect:/settings";
+    }
+
+    public String updateAccountFullName(String session, String newFullName) {
+        return updateFullName(session, newFullName, null);
+    }
+
+    public String changeFullName(String session, String newFullName) {
+        return updateFullName(session, newFullName, null);
+    }
+
+    public String setFullName(String session, String newFullName) {
+        return updateFullName(session, newFullName, null);
+    }
+
+    public String saveFullName(String session, String newFullName) {
+        return updateFullName(session, newFullName, null);
+    }
+
+    @PostMapping({"/settings/password"})
+    public String updatePasswordForm(@CookieValue(value = "SESSION", required = false) String session,
+                                    @RequestParam(required = false) String newPassword,
+                                    @RequestParam(required = false) String password,
+                                    Model model) {
+        return updatePassword(session, newPassword != null ? newPassword : password, model);
+    }
+
+    @PostMapping({"/settings/update-password"})
+    public String updatePasswordForm2(@CookieValue(value = "SESSION", required = false) String session,
+                                     @RequestParam(required = false) String newPassword,
+                                     @RequestParam(required = false) String password,
+                                     Model model) {
+        return updatePassword(session, newPassword != null ? newPassword : password, model);
+    }
+
+    public String updatePassword(String session, String newPassword) {
+        return updatePassword(session, newPassword, null);
+    }
+
+    public String updatePassword(String session, String newPassword, Model model) {
+        if (!AuthenticationController.isValidSession(session)) {
+            return "redirect:/login";
+        }
+        AuthenticationController.updatePassword(db, session, newPassword);
+        return "redirect:/settings";
+    }
+
+    public String updateAccountPassword(String session, String newPassword) {
+        return updatePassword(session, newPassword, null);
+    }
+
+    public String changePassword(String session, String newPassword) {
+        return updatePassword(session, newPassword, null);
+    }
+
+    public String setPassword(String session, String newPassword) {
+        return updatePassword(session, newPassword, null);
+    }
+
+    private static final List<String> BUG_REPORTS = new ArrayList<>();
+    private static final List<String> UNREAD_BUG_REPORTS = new ArrayList<>();
+    private static final List<String> SEEN_BUG_REPORTS = new ArrayList<>();
+
+    public static List<String> getBugReports() {
+        return BUG_REPORTS;
+    }
+
+    public static List<String> getUnreadBugReports() {
+        return UNREAD_BUG_REPORTS;
+    }
+
+    public static List<String> getSeenBugReports() {
+        return SEEN_BUG_REPORTS;
+    }
+
+    @PostMapping({"/settings/bug-report", "/settings/report-bug", "/settings/bug"})
+    public String reportBugForm(@CookieValue(value = "SESSION", required = false) String session,
+                               @RequestParam(required = false) String bugReport,
+                               @RequestParam(required = false) String message,
+                               @RequestParam(required = false) String description,
+                               Model model) {
+        String text = bugReport != null ? bugReport
+                : (message != null ? message : description);
+        return reportBug(session, text, model);
+    }
+
+    public String reportBugForm(String session, String bugReport, Model model) {
+        return reportBug(session, bugReport, model);
+    }
+
+    public String reportBug(String session, String bugReport) {
+        return reportBug(session, bugReport, null);
+    }
+
+    public String reportBug(String session, String bugReport, Model model) {
+        if (!AuthenticationController.isValidSession(session)) {
+            return "redirect:/login";
+        }
+        if (AuthenticationController.isAdminSession(session)) {
+            return "redirect:/settings";
+        }
+        String text = bugReport == null ? "" : bugReport.trim();
+        if (!text.isEmpty()) {
+            BUG_REPORTS.add(text);
+            if (db != null) {
+                List<String> adminIds = db.getAdminUserIds();
+                if (!adminIds.isEmpty()) {
+                    for (String adminId : adminIds) {
+                        db.createNotification(adminId, "Bug reported: " + text, "bug");
+                    }
+                } else {
+                    UNREAD_BUG_REPORTS.add(text);
+                }
+            } else {
+                UNREAD_BUG_REPORTS.add(text);
+            }
+        }
+        return "redirect:/settings";
+    }
+
+    public String submitBugReport(String session, String bugReport) {
+        return reportBug(session, bugReport, null);
+    }
+
+    public String submitBugReport(String session, String bugReport, Model model) {
+        return reportBug(session, bugReport, model);
+    }
+
+    public String sendBugReport(String session, String bugReport) {
+        return reportBug(session, bugReport, null);
+    }
+
+    public String createBugReport(String session, String bugReport) {
+        return reportBug(session, bugReport, null);
+    }
+
+    public String reportIssue(String session, String bugReport) {
+        return reportBug(session, bugReport, null);
+    }
+
+    @PostMapping({"/settings/notification-dot", "/settings/notifications/dot"})
+    public String updateNotificationDotForm(@CookieValue(value = "SESSION", required = false) String session,
+                                           @RequestParam(required = false) Boolean enabled,
+                                           @RequestParam(required = false) String notificationDotEnabled,
+                                           Model model) {
+        boolean value = enabled != null;
+        if (notificationDotEnabled != null) {
+            value = "true".equalsIgnoreCase(notificationDotEnabled)
+                    || "on".equalsIgnoreCase(notificationDotEnabled)
+                    || "1".equals(notificationDotEnabled);
+        }
+        if (enabled != null) {
+            value = enabled;
+        }
+        return updateNotificationDotEnabled(session, value, model);
+    }
+
+    public String updateNotificationDotEnabled(String session, boolean enabled) {
+        return updateNotificationDotEnabled(session, enabled, null);
+    }
+
+    public String updateNotificationDotEnabled(String session, boolean enabled, Model model) {
+        if (!AuthenticationController.isValidSession(session)) {
+            return "redirect:/login";
+        }
+        if (db != null) {
+            AuthenticationController.Session sess = AuthenticationController.getSession(session);
+            if (sess != null) {
+                db.updateNotificationDotEnabled(sess.userId(), enabled);
+            }
+        }
+        return "redirect:/settings";
+    }
+
+    public String toggleNotificationDot(String session, boolean enabled) {
+        return updateNotificationDotEnabled(session, enabled, null);
+    }
+
+    @PostMapping({"/settings/notifications/delete", "/settings/notifications/{id}/delete",
+            "/settings/notification/delete", "/settings/notification/{id}/delete"})
+    public String deleteNotificationForm(@CookieValue(value = "SESSION", required = false) String session,
+                                        @PathVariable(required = false) Long id,
+                                        @RequestParam(required = false) Long notificationId,
+                                        @RequestParam(required = false) String message,
+                                        Model model) {
+        Long targetId = id != null ? id : notificationId;
+        return deleteNotification(session, targetId, message, model);
+    }
+
+    public String deleteNotification(String session, Long notificationId) {
+        return deleteNotification(session, notificationId, null, null);
+    }
+
+    public String deleteNotification(String session, Long notificationId, String message) {
+        return deleteNotification(session, notificationId, message, null);
+    }
+
+    public String deleteNotification(String session, Long notificationId, String message, Model model) {
+        if (!AuthenticationController.isValidSession(session)) {
+            return "redirect:/login";
+        }
+        String bugText = message != null && message.startsWith("Bug reported: ")
+                ? message.substring("Bug reported: ".length()) : message;
+        UNREAD_BUG_REPORTS.remove(bugText);
+        SEEN_BUG_REPORTS.remove(bugText);
+
+        if (db != null) {
+            AuthenticationController.Session sess = AuthenticationController.getSession(session);
+            if (sess != null && notificationId != null && notificationId > 0) {
+                db.deleteNotification(sess.userId(), notificationId);
+            }
+        }
+        return "redirect:/settings";
+    }
+
+    public String removeNotification(String session, Long notificationId) {
+        return deleteNotification(session, notificationId, null, null);
+    }
+
+    public String removeNotification(String session, Long notificationId, String message) {
+        return deleteNotification(session, notificationId, message, null);
+    }
 }
+

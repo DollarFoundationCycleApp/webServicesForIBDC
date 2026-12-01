@@ -7,38 +7,28 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 
 import Server.Model.DatabaseCommunicationContext;
 
 public class AuthenticationController {
-    private static final ConcurrentHashMap<String, Session> activeSessions = new ConcurrentHashMap<>();
-
-    /** One sign-in or authenticated request by a user. */
+    /** One authenticated request by a user. */
     private record Activity(String userId, Instant time) {}
 
-    // Recent user activity, oldest first. Kept in memory only, so it resets when the server restarts.
+    // Recent user activity, oldest first. Used only for the dashboard's active-user count;
+    // it plays no part in authentication. Kept in memory, so it resets when the server restarts.
     private static final ConcurrentLinkedDeque<Activity> recentActivity = new ConcurrentLinkedDeque<>();
     private static final Duration ACTIVITY_RETENTION = Duration.ofHours(48);
 
     private static final String MOCK_USER = "admin";
     private static final String MOCK_PASSWORD_HASH = hashPassword("password");
 
+    public static final Duration SESSION_LIFETIME = Duration.ofHours(8);
     /** Shortest password accepted when a new account is created. */
     public static final int MIN_PASSWORD_LENGTH = 8;
 
     /** The account a session token belongs to. */
-    public record Session(String userId, String username, boolean isAdmin, String fullName) {
-        /** Kept for callers that only know the original three fields. */
-        public Session(String userId, String username, boolean isAdmin) {
-            this(userId, username, isAdmin, "");
-        }
-
-        /** Convenience constructor with the display name before the admin flag. */
-        public Session(String userId, String username, String fullName, boolean isAdmin) {
-            this(userId, username, isAdmin, fullName);
-        }
+    public record Session(String userId, String username, boolean isAdmin, boolean isSuperadmin) {
     }
 
     public enum RegisterStatus {
@@ -85,13 +75,12 @@ public class AuthenticationController {
                 if (Boolean.TRUE.equals(user.get("is_suspended"))) {
                     return "suspended";
                 }
-                return createSession(String.valueOf(user.get("user_id")), text(user.get("username_or_email")),
-                        Boolean.TRUE.equals(user.get("is_admin")), text(user.get("full_name")));
+                return createSession(db, String.valueOf(user.get("user_id")));
             }
         }
 
         if (MOCK_USER.equals(identifier) && MOCK_PASSWORD_HASH.equals(hashPassword(password))) {
-            return createSession(MOCK_USER, MOCK_USER, true);
+            return createSession(db, MOCK_USER);
         }
         return null;
     }
@@ -126,13 +115,12 @@ public class AuthenticationController {
                 if (!normalizedHash.equalsIgnoreCase(storedHash)) {
                     return null;
                 }
-                return createSession(String.valueOf(user.get("user_id")), text(user.get("username_or_email")),
-                        Boolean.TRUE.equals(user.get("is_admin")), text(user.get("full_name")));
+                return createSession(db, String.valueOf(user.get("user_id")));
             }
         }
 
         if (MOCK_USER.equals(identifier) && MOCK_PASSWORD_HASH.equals(normalizedHash)) {
-            return createSession(MOCK_USER, MOCK_USER, true);
+            return createSession(db, MOCK_USER);
         }
         return null;
     }
@@ -173,8 +161,14 @@ public class AuthenticationController {
                     "That username or email is already registered.");
             case ERROR -> new RegisterResult(RegisterStatus.UNAVAILABLE, null,
                     "The account could not be saved. Please try again.");
-            case CREATED -> new RegisterResult(RegisterStatus.SUCCESS,
-                    createSession(userId, cleanUsername, false), "Account created.");
+            case CREATED -> {
+                String sesionId = createSession(db, userId);
+                if (sesionId == null) {
+                    yield new RegisterResult(RegisterStatus.UNAVAILABLE, null,
+                    "The account could not be saved. Please try again.");
+                }
+                yield new RegisterResult(RegisterStatus.SUCCESS, sesionId, "Account created.");
+            }
         };
     }
 
@@ -182,18 +176,20 @@ public class AuthenticationController {
         return value == null ? "" : value.toString();
     }
 
-    private static String createSession(String userId, String username, boolean isAdmin) {
-        return createSession(userId, username, isAdmin, "");
-    }
-
-    private static String createSession(String userId, String username, boolean isAdmin, String fullName) {
+    private static String createSession(DatabaseCommunicationContext db, String userId) {
         String sessionId = UUID.randomUUID().toString();
-        activeSessions.put(sessionId, new Session(userId, username, isAdmin, fullName));
-        recordActivity(userId);
-        return sessionId;
+        Instant expiresAt = Instant.now().plus(SESSION_LIFETIME);
+
+        boolean created = db.storeSession(sessionId, userId, expiresAt);
+
+        if (created) {
+            return sessionId;
+        }
+        return null;
     }
 
-    private static void recordActivity(String userId) {
+    /** Note that a signed-in user made a request, for the dashboard's active-user count. */
+    public static void recordActivity(String userId) {
         Instant now = Instant.now();
         recentActivity.addLast(new Activity(userId, now));
         Instant cutoff = now.minus(ACTIVITY_RETENTION);
@@ -214,41 +210,40 @@ public class AuthenticationController {
     }
 
     /** Details of the signed-in account, or null for an unknown token. */
-    public static Session getSession(String sessionId) {
-        return sessionId == null ? null : activeSessions.get(sessionId);
-    }
-
-    public static boolean isValidSession(String sessionId) {
-        if (sessionId == null) {
-            return false;
-        }
-        Session session = activeSessions.get(sessionId);
-        if (session == null) {
-            return false;
-        }
-        recordActivity(session.userId());
-        return true;
-    }
-
-    public static String getUserID(String sessionId) {
+    public static Session getSession(DatabaseCommunicationContext db, String sessionId) {
         if (sessionId == null || sessionId.isEmpty()) return null;
+        Map<String, Object> session = db.getSession(sessionId);
+        if (session != null) {
+            return new Session(
+                text(session.get("user_id")), 
+                text(session.get("username_or_email")), 
+                Boolean.TRUE.equals(session.get("isAdmin")), 
+                Boolean.TRUE.equals(session.get("isSuperadmin")));
+        }
+        return null;
+    }
 
-        Session session = activeSessions.get(sessionId);
-        return session.userId;
+    public static boolean isValidSession(DatabaseCommunicationContext db, String sessionId) {
+        if (sessionId == null || sessionId.isEmpty()) return false;
+        return db.getSession(sessionId) != null;
+    }
+
+    public static String getUserID(DatabaseCommunicationContext db, String sessionId) {
+        if (sessionId == null || sessionId.isEmpty()) return null;
+        Map<String, Object> session = db.getSession(sessionId);
+        if (session != null) return text(session.get("user_id"));
+        return null;
     }
 
     /** True only for sessions that belong to an admin account. */
-    public static boolean isAdminSession(String sessionId) {
-        Session session = getSession(sessionId);
+    public static boolean isAdminSession(DatabaseCommunicationContext db, String sessionId) {
+        Session session = getSession(db, sessionId);
         return session != null && session.isAdmin();
     }
 
-    public static boolean logout(String sessionId) {
-        if (sessionId != null) {
-            activeSessions.remove(sessionId);
-            return true;
-        }
-        return false;
+    public static boolean logout(DatabaseCommunicationContext db, String sessionId) {
+        if (sessionId == null || sessionId.isEmpty()) return false;
+        return db.deleteSession(sessionId);
     }
 
     // ---- Username update support (for all accounts) ----
@@ -257,18 +252,15 @@ public class AuthenticationController {
     }
 
     public static boolean updateUsername(DatabaseCommunicationContext db, String sessionToken, String newUsername) {
-        AuthenticationController.Session s = getSession(sessionToken);
-        if (s == null || newUsername == null || newUsername.trim().isEmpty()) {
+        if (db == null || newUsername == null || newUsername.trim().isEmpty()) {
             return false;
         }
-        String cleaned = newUsername.trim();
-        // Only change the session if the database accepted it (e.g. the name is not already taken)
-        if (db != null && !db.updateUsername(s.userId(), cleaned)) {
+        AuthenticationController.Session s = getSession(db, sessionToken);
+        if (s == null) {
             return false;
         }
-        activeSessions.put(sessionToken,
-                new AuthenticationController.Session(s.userId(), cleaned, s.isAdmin(), s.fullName()));
-        return true;
+        // Sessions read the username from the users table, so updating the database is enough
+        return db.updateUsername(s.userId(), newUsername.trim());
     }
 
     public static boolean updateUsername(String sessionToken, DatabaseCommunicationContext db, String newUsername) {
@@ -323,9 +315,12 @@ public class AuthenticationController {
         return updateUsername(db, sessionToken, newUsername);
     }
 
-    public static String getUsername(String sessionToken) {
-        AuthenticationController.Session s = getSession(sessionToken);
-        return s == null ? null : s.username();
+    public static String getUsername(DatabaseCommunicationContext db, String sessionToken) {
+        AuthenticationController.Session s = getSession(db, sessionToken);
+        if (s == null) {
+            return null;
+        }
+        return s.username();
     }
 
     // ---- Full name update support (for all accounts) ----
@@ -334,17 +329,14 @@ public class AuthenticationController {
     }
 
     public static boolean updateFullName(DatabaseCommunicationContext db, String sessionToken, String newFullName) {
-        AuthenticationController.Session s = getSession(sessionToken);
-        if (s == null || newFullName == null || newFullName.trim().isEmpty()) {
+        if (db == null || newFullName == null || newFullName.trim().isEmpty()) {
             return false;
         }
-        String cleaned = newFullName.trim();
-        if (db != null && !db.updateFullName(s.userId(), cleaned)) {
+        AuthenticationController.Session s = getSession(db, sessionToken);
+        if (s == null) {
             return false;
         }
-        activeSessions.put(sessionToken,
-                new AuthenticationController.Session(s.userId(), s.username(), s.isAdmin(), cleaned));
-        return true;
+        return db.updateFullName(s.userId(), newFullName.trim());
     }
 
     public static boolean updateFullName(String sessionToken, DatabaseCommunicationContext db, String newFullName) {
@@ -391,11 +383,6 @@ public class AuthenticationController {
         return updateFullName(db, sessionToken, newFullName);
     }
 
-    public static String getFullName(String sessionToken) {
-        AuthenticationController.Session s = getSession(sessionToken);
-        return s == null ? null : s.fullName();
-    }
-
     // ---- Password update support (for all accounts) ----
 
     /**
@@ -407,9 +394,12 @@ public class AuthenticationController {
      */
     public static boolean updatePassword(DatabaseCommunicationContext db, String sessionToken,
                                          String currentPassword, String newPassword) {
-        AuthenticationController.Session s = getSession(sessionToken);
-        if (s == null || db == null || currentPassword == null || newPassword == null
+        if (db == null || currentPassword == null || newPassword == null
                 || newPassword.length() < MIN_PASSWORD_LENGTH) {
+            return false;
+        }
+        AuthenticationController.Session s = getSession(db, sessionToken);
+        if (s == null) {
             return false;
         }
         Map<String, Object> user = db.findUserByUsernameOrEmail(s.username());
@@ -423,8 +413,7 @@ public class AuthenticationController {
         if (!db.updatePassword(s.userId(), hashPassword(newPassword))) {
             return false;
         }
-        activeSessions.entrySet().removeIf(entry ->
-                !entry.getKey().equals(sessionToken) && entry.getValue().userId().equals(s.userId()));
+        db.deleteOtherSessions(s.userId(), sessionToken);
         return true;
     }
 

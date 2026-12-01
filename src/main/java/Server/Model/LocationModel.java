@@ -2,11 +2,19 @@ package Server.Model;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.springframework.stereotype.Repository;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -71,5 +79,48 @@ public class LocationModel {
            }
         }
         return closestCity == null ? "" : closestCity.name();
+    }
+
+    // Shared client so each incident insert doesn't build a new connection pool
+    private static final HttpClient GEOCODER_CLIENT = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(3))
+        .build();
+
+    public static String getCityState(double latitude, double longitude) {
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create("https://geocoding.geo.census.gov/geocoder/geographies/coordinates?x=" + longitude + "&y=" + latitude + "&benchmark=4&vintage=4&format=json"))
+                .timeout(Duration.ofSeconds(5))
+                .build();
+            HttpResponse<String> response = GEOCODER_CLIENT.send(request, BodyHandlers.ofString());
+
+            if (response.statusCode() != 200) {
+                System.out.println("Geocoder HTTP error " + response.statusCode() + ", using nearest city");
+                return nearestCity(latitude, longitude);
+            }
+
+            JSONObject geographies = new JSONObject(response.body())
+                .getJSONObject("result")
+                .getJSONObject("geographies");
+
+            JSONArray places = geographies.optJSONArray("Incorporated Places");
+            JSONArray states = geographies.optJSONArray("States");
+
+            // Unincorporated/rural points have no place; outside the US has no state
+            if (places == null || places.isEmpty() || states == null || states.isEmpty()) {
+                return nearestCity(latitude, longitude);
+            }
+
+            String city = places.getJSONObject(0).getString("BASENAME");
+            String state = states.getJSONObject(0).getString("STUSAB");
+            return city + ", " + state;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            System.out.println("Geocoder interrupted, using nearest city");
+            return nearestCity(latitude, longitude);
+        } catch (Exception e) {
+            System.out.println("Error getting location: " + e.getMessage() + ", using nearest city");
+            return nearestCity(latitude, longitude);
+        }
     }
 }

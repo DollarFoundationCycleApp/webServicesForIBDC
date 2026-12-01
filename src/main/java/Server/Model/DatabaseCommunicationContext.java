@@ -5,6 +5,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -12,7 +15,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLIntegrityConstraintViolationException;
 import java.sql.Statement;
-import java.time.Duration;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -89,7 +94,7 @@ public class DatabaseCommunicationContext {
             int deviceEventId = incident.getDeviceEventId();
             Location location = incident.getLocation();
 
-            String cityState = getCityState(location.getLatitude(), location.getLongitude());
+            String cityState = LocationModel.getCityState(location.getLatitude(), location.getLongitude());
 
             long incidentId;
             try (PreparedStatement ps = conn.prepareStatement(incidentSql, Statement.RETURN_GENERATED_KEYS)) {
@@ -221,6 +226,24 @@ public class DatabaseCommunicationContext {
         }
         return false;
     }
+
+    public boolean storeSession(String sessionId, String userId, Instant expiresAt) {
+        String sql = "INSERT INTO sessions (user_id, auth_token_hash, expires_at) " +
+            "SELECT user_id, ?, ? FROM users WHERE user_id = ? AND is_suspended = 0";
+
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            ps.setString(1, sha256Hex(sessionId));
+            ps.setTimestamp(2, Timestamp.from(expiresAt));
+            ps.setString(3, userId);
+            return ps.executeUpdate() > 0;            
+        } catch (SQLException e) {
+            System.err.println("Error storing session: " + e.getMessage());
+            return false;
+        }
+    }
+
 
     /**
      * Get all incidents for a specific user.
@@ -417,6 +440,64 @@ public class DatabaseCommunicationContext {
         return photos;
     }
 
+    public Map<String, Object> getSession(String sessionId) {
+        String sql = "SELECT u.user_id, u.username_or_email, u.is_admin, u.is_superadmin FROM sessions s " +
+                "JOIN users u ON s.user_id = u.user_id " +
+                "WHERE auth_token_hash = ? AND expires_at > CURRENT_TIMESTAMP AND u.is_suspended = 0";
+
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            ps.setString(1, sha256Hex(sessionId));
+
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return null;
+                }
+                Map<String, Object> session = new HashMap<>();
+                session.put("user_id", rs.getString("user_id"));
+                session.put("username_or_email", rs.getString("username_or_email"));
+                session.put("isAdmin", rs.getBoolean("is_admin"));
+                session.put("isSuperadmin", rs.getBoolean("is_superadmin"));
+                return session;
+            }
+        } catch (SQLException e) {
+            System.err.println("Error fetching session: " + e.getMessage());
+            return null;
+        }
+    }
+
+    public boolean deleteSession(String sessionId) {
+        String sql = "DELETE FROM sessions WHERE auth_token_hash = ?";
+
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            ps.setString(1, sha256Hex(sessionId));
+            return ps.executeUpdate() > 0;
+        } catch (SQLException e) {
+            System.err.println("Error deleting session: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /** Sign a user out everywhere except the session that made the request (used after a password change). */
+    public boolean deleteOtherSessions(String userId, String keepSessionId) {
+        String sql = "DELETE FROM sessions WHERE user_id = ? AND auth_token_hash <> ?";
+
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            ps.setString(1, userId);
+            ps.setString(2, sha256Hex(keepSessionId));
+            ps.executeUpdate();
+            return true;
+        } catch (SQLException e) {
+            System.err.println("Error deleting other sessions: " + e.getMessage());
+            return false;
+        }
+    }
+
     public enum CreateUserResult {
         CREATED,
         DUPLICATE,
@@ -534,57 +615,24 @@ public class DatabaseCommunicationContext {
         return models;
     }
 
-    // Shared client so each incident insert doesn't build a new connection pool
-    private static final HttpClient GEOCODER_CLIENT = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(3))
-        .build();
-
-    public static String getCityState(double latitude, double longitude) {
-        try {
-            HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create("https://geocoding.geo.census.gov/geocoder/geographies/coordinates?x=" + longitude + "&y=" + latitude + "&benchmark=4&vintage=4&format=json"))
-                .timeout(Duration.ofSeconds(5))
-                .build();
-            HttpResponse<String> response = GEOCODER_CLIENT.send(request, BodyHandlers.ofString());
-
-            if (response.statusCode() != 200) {
-                System.out.println("Geocoder HTTP error " + response.statusCode() + ", using nearest city");
-                return LocationModel.nearestCity(latitude, longitude);
-            }
-
-            JSONObject geographies = new JSONObject(response.body())
-                .getJSONObject("result")
-                .getJSONObject("geographies");
-
-            JSONArray places = geographies.optJSONArray("Incorporated Places");
-            JSONArray states = geographies.optJSONArray("States");
-
-            // Unincorporated/rural points have no place; outside the US has no state
-            if (places == null || places.isEmpty() || states == null || states.isEmpty()) {
-                return LocationModel.nearestCity(latitude, longitude);
-            }
-
-            String city = places.getJSONObject(0).getString("BASENAME");
-            String state = states.getJSONObject(0).getString("STUSAB");
-            return city + ", " + state;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            System.out.println("Geocoder interrupted, using nearest city");
-            return LocationModel.nearestCity(latitude, longitude);
-        } catch (Exception e) {
-            System.out.println("Error getting location: " + e.getMessage() + ", using nearest city");
-            return LocationModel.nearestCity(latitude, longitude);
-        }
-    }
-
-
-
     private static boolean hasVehicleData(OffenderVehicle vehicle) {
         return !vehicle.getLicensePlate().isEmpty()
                 || !vehicle.getStateOrRegion().isEmpty()
                 || !vehicle.getVehicleMake().isEmpty()
                 || !vehicle.getVehicleModel().isEmpty()
                 || !vehicle.getVehicleColor().isEmpty();
+    }
+
+    private static String sha256Hex(String value) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) sb.append(String.format("%02x", b));
+            return sb.toString();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static void rollbackQuietly(Connection conn) {
@@ -636,6 +684,23 @@ public class DatabaseCommunicationContext {
 
     public boolean updateUser(String userId, String newUsername) {
         return updateUserUsername(userId, newUsername);
+    }
+
+    /** The display name (full_name) for the given user id, or "" when none is set. */
+    public String getFullName(String userId) {
+        String sql = "SELECT full_name FROM users WHERE user_id = ? LIMIT 1";
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next() && rs.getString("full_name") != null) {
+                    return rs.getString("full_name");
+                }
+            }
+        } catch (SQLException e) {
+            System.err.println("Error fetching full name: " + e.getMessage());
+        }
+        return "";
     }
 
     /**

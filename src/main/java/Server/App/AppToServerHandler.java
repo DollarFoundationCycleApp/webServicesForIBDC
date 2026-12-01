@@ -90,7 +90,7 @@ public class AppToServerHandler {
         String token = request.getAuthTokenOrHash();
 
         String sessionToken = AuthenticationController.authenticateUserHash(db, username, token);
-        AuthenticationController.Session session = AuthenticationController.getSession(sessionToken);
+        AuthenticationController.Session session = AuthenticationController.getSession(db, sessionToken);
 
         response.setUserAuthResponse(UserAuthResponse.newBuilder()
                 .setAuthenticated(session != null)

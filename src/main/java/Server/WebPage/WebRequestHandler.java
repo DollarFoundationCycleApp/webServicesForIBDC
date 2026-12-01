@@ -28,7 +28,6 @@ import Server.Model.DatabaseCommunicationContext;
 @RestController
 public class WebRequestHandler {
     private static final String PROTO = "application/x-protobuf";
-    private static final Duration SESSION_LIFETIME = Duration.ofHours(8);
 
     private final DatabaseCommunicationContext db;
 
@@ -59,7 +58,7 @@ public class WebRequestHandler {
                     ));
         }
 
-        AuthenticationController.Session session = AuthenticationController.getSession(sessionToken);
+        AuthenticationController.Session session = AuthenticationController.getSession(db, sessionToken);
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, sessionCookie(sessionToken).toString())
@@ -89,7 +88,7 @@ public class WebRequestHandler {
                     ));
         }
 
-        AuthenticationController.Session session = AuthenticationController.getSession(result.sessionToken());
+        AuthenticationController.Session session = AuthenticationController.getSession(db, result.sessionToken());
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, sessionCookie(result.sessionToken()).toString())
@@ -117,7 +116,7 @@ public class WebRequestHandler {
             //.secure(true)
             .path("/")
             .sameSite("Lax")
-            .maxAge(SESSION_LIFETIME)
+            .maxAge(AuthenticationController.SESSION_LIFETIME)
             .build();
     }
 
@@ -125,7 +124,7 @@ public class WebRequestHandler {
     public ResponseEntity<Map<String, Object>> logoutJson(
             @CookieValue(value = "SESSION", required = false) String sessionToken) {
         
-                AuthenticationController.logout(sessionToken);
+                AuthenticationController.logout(db, sessionToken);
                 ResponseCookie expCookie = ResponseCookie.from("SESSION", "")
                     .httpOnly(true)
                     //.secure(true)

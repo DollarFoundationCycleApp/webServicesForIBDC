@@ -6,7 +6,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
@@ -58,6 +58,11 @@ public class WebController {
 
     @Value("${map.zoom:12}")
     private double mapZoom;
+
+    // Local time zone of the service area: incident times are converted to it, and "today",
+    // "this week" etc. follow its calendar. Sample incident times are already written in it.
+    @Value("${app.time-zone:America/Phoenix}")
+    private ZoneId timeZone = ZoneId.of("America/Phoenix");
 
     private static final DateTimeFormatter DISPLAY_TIME = DateTimeFormatter.ofPattern("MM/dd/yyyy h:mm a");
     private static final DateTimeFormatter TIME_INPUT = DateTimeFormatter.ofPattern("HH:mm");
@@ -121,10 +126,18 @@ public class WebController {
      */
     @ModelAttribute
     public void addCurrentUser(@CookieValue(value = "SESSION", required = false) String session, Model model) {
-        AuthenticationController.Session user = AuthenticationController.getSession(session);
+        AuthenticationController.Session user = AuthenticationController.getSession(db, session);
         model.addAttribute("currentUsername", user != null ? user.username() : "");
-        model.addAttribute("currentFullName", user != null ? user.fullName() : "");
+        String currentFullName = "";
+        if (user != null && db != null) {
+            currentFullName = db.getFullName(user.userId());
+        }
+        model.addAttribute("currentFullName", currentFullName);
         model.addAttribute("currentUserIsAdmin", user != null && user.isAdmin());
+        if (user != null) {
+            // Feeds the dashboard's active-user count only; not used for authentication
+            AuthenticationController.recordActivity(user.userId());
+        }
 
         boolean hasUnreadNotifications = false;
         boolean notificationDotEnabled = true;
@@ -179,8 +192,8 @@ public class WebController {
      * everyone else sees only the incidents they reported. Sample incidents
      * have no owner, so they stay admin-only. Newest first.
      */
-    private static List<Incident> reportedBy(String session, IncidentData data) {
-        AuthenticationController.Session user = AuthenticationController.getSession(session);
+    private static List<Incident> reportedBy(DatabaseCommunicationContext db, String session, IncidentData data) {
+        AuthenticationController.Session user = AuthenticationController.getSession(db, session);
         if (user == null) {
             return List.of();
         }
@@ -195,8 +208,8 @@ public class WebController {
     }
 
     /** Look up an incident the account is allowed to see, or fail with 404. */
-    private static Incident findVisibleIncident(String session, IncidentData data, String id) {
-        return reportedBy(session, data).stream()
+    private static Incident findVisibleIncident(DatabaseCommunicationContext db, String session, IncidentData data, String id) {
+        return reportedBy(db, session, data).stream()
                 .filter(incident -> incident.incidentId().equals(id))
                 .findFirst()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
@@ -209,8 +222,8 @@ public class WebController {
     }
 
     // Private fields are masked for everyone but admins
-    private static List<Incident> visibleTo(String session, List<Incident> incidents) {
-        if (AuthenticationController.isAdminSession(session)) {
+    private static List<Incident> visibleTo(DatabaseCommunicationContext db, String session, List<Incident> incidents) {
+        if (AuthenticationController.isAdminSession(db, session)) {
             return incidents;
         }
         return incidents.stream().map(incident -> Incident.hideInfo(incident)).toList();
@@ -223,7 +236,7 @@ public class WebController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
     }
 
-    private static Incident toIncident(Map<String, Object> row) {
+    private Incident toIncident(Map<String, Object> row) {
         long incidentId = ((Number) row.get("incident_id")).longValue();
         long timestampMs = ((Number) row.get("timestamp_ms")).longValue();
         return new Incident(
@@ -241,7 +254,7 @@ public class WebController {
                 text(row.get("vehicle_model")),
                 text(row.get("vehicle_color")),
                 0,
-                LocalDateTime.ofInstant(Instant.ofEpochMilli(timestampMs), ZoneOffset.UTC),
+                LocalDateTime.ofInstant(Instant.ofEpochMilli(timestampMs), timeZone),
                 Boolean.TRUE.equals(row.get("is_anonymized")),
                 text(row.get("additional_comments")));
     }
@@ -252,38 +265,38 @@ public class WebController {
 
     @GetMapping({"/", "/login"})
     public String login(@CookieValue(value = "SESSION", required = false) String session) {
-        if (AuthenticationController.isValidSession(session)) {
-            return AuthenticationController.isAdminSession(session) ? "redirect:/dashboard" : "redirect:/incident";
+        if (AuthenticationController.isValidSession(db, session)) {
+            return AuthenticationController.isAdminSession(db, session) ? "redirect:/dashboard" : "redirect:/incident";
         }
         return "loginView"; }
 
     @GetMapping({"/register"})
     public String register(@CookieValue(value = "SESSION", required = false) String session) {
-        if (AuthenticationController.isValidSession(session)) {
-            return AuthenticationController.isAdminSession(session) ? "redirect:/dashboard" : "redirect:/incident";
+        if (AuthenticationController.isValidSession(db, session)) {
+            return AuthenticationController.isAdminSession(db, session) ? "redirect:/dashboard" : "redirect:/incident";
         }
         return "registerView"; }
 
     @GetMapping({"/dashboard"})
     public String dashboard(@CookieValue(value = "SESSION", required = false) String session, Model model) {
-        if (!AuthenticationController.isValidSession(session)) {
+        if (!AuthenticationController.isValidSession(db, session)) {
             return "redirect:/login";
         }
-        if (!AuthenticationController.isAdminSession(session)) {
+        if (!AuthenticationController.isAdminSession(db, session)) {
             return "redirect:/incident";
         }
-        List<Incident> incidents = visibleTo(session, newestFirst(loadIncidentData().incidents()));
+        List<Incident> incidents = visibleTo(db, session, newestFirst(loadIncidentData().incidents()));
         model.addAttribute("incidents", incidents);
 
-        // Incident % change for each period compared to the one before it
-        // Database incidents are stored in UTC, so periods are measured in UTC too
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        // Incident % change for each period so far compared to the whole period before it.
+        // Periods follow the local calendar, so "today" turns over at local midnight.
+        // The current period stops at now, so incidents dated in the future are not counted.
+        LocalDateTime now = LocalDateTime.now(timeZone);
         List<Map<String, Object>> incidentTrends = new ArrayList<>();
         for (Period p : Period.values()) {
             LocalDateTime currentStart = p.start(now);
             LocalDateTime previousStart = p.shift(currentStart, -1);
-            LocalDateTime nextStart = p.shift(currentStart, 1);
-            long currentCount = countBetween(incidents, currentStart, nextStart);
+            long currentCount = countBetween(incidents, currentStart, now);
             long previousCount = countBetween(incidents, previousStart, currentStart);
             incidentTrends.add(trend(p.label, currentCount, previousCount, p.unit));
         }
@@ -394,7 +407,7 @@ public class WebController {
 
     @GetMapping({"/heatmap"})
     public String heatmap(@CookieValue(value = "SESSION", required = false) String session, Model model) {
-        if (!AuthenticationController.isValidSession(session)) {
+        if (!AuthenticationController.isValidSession(db, session)) {
             return "redirect:/login";
         }
         model.addAttribute("mapStyleUrl", mapStyleUrl);
@@ -403,7 +416,7 @@ public class WebController {
         model.addAttribute("mapZoom", mapZoom);
 
         IncidentData data = loadIncidentData();
-        AuthenticationController.Session user = AuthenticationController.getSession(session);
+        AuthenticationController.Session user = AuthenticationController.getSession(db, session);
         boolean isAdmin = user != null && user.isAdmin();
         String userId = user != null ? user.userId() : null;
 
@@ -447,11 +460,11 @@ public class WebController {
      */
     @GetMapping({"/incident"})
     public String incidents(@CookieValue(value = "SESSION", required = false) String session, Model model) {
-        if (!AuthenticationController.isValidSession(session)) {
+        if (!AuthenticationController.isValidSession(db, session)) {
             return "redirect:/login";
         }
 
-        List<Incident> incidents = reportedBy(session, loadIncidentData());
+        List<Incident> incidents = reportedBy(db, session, loadIncidentData());
         if (incidents.isEmpty()) {
             model.addAttribute("incidents", incidents);
             return "incidentView";
@@ -465,11 +478,11 @@ public class WebController {
     @PostMapping({"/incident"})
     public String pickIncident(@CookieValue(value = "SESSION", required = false) String session,
                 @RequestParam String id) {
-        if (!AuthenticationController.isValidSession(session)) {
+        if (!AuthenticationController.isValidSession(db, session)) {
             return "redirect:/login";
         }
         IncidentData data = loadIncidentData();
-        return reportedBy(session, data).stream()
+        return reportedBy(db, session, data).stream()
                 .filter(incident -> incident.incidentId().equals(id))
                 .findFirst()
                 .map(incident -> "redirect:/incident/" + incident.incidentId())
@@ -478,12 +491,12 @@ public class WebController {
     @GetMapping({"/incident/{id}"})
     public String incident(@CookieValue(value = "SESSION", required = false) String session,
                 @PathVariable String id, Model model) {
-        if (!AuthenticationController.isValidSession(session)) {
+        if (!AuthenticationController.isValidSession(db, session)) {
             return "redirect:/login";
         }
 
         IncidentData data = loadIncidentData();
-        List<Incident> incidents = reportedBy(session, data);
+        List<Incident> incidents = reportedBy(db, session, data);
         Incident incident = incidents.stream()
                 .filter(i -> i.incidentId().equals(id))
                 .findFirst()
@@ -494,9 +507,9 @@ public class WebController {
         }
 
         // Private fields are masked for everyone but admins
-        boolean canSeePrivate = AuthenticationController.isAdminSession(session);
+        boolean canSeePrivate = AuthenticationController.isAdminSession(db, session);
 
-        model.addAttribute("incidents", visibleTo(session, incidents));
+        model.addAttribute("incidents", visibleTo(db, session, incidents));
 
         // Neighbours in the account's newest-first list drive the picker's step buttons
         int position = incidents.indexOf(incident);
@@ -519,10 +532,10 @@ public class WebController {
     @PostMapping({"/incident/{id}/comments"})
     public String saveAdditionalComments(@CookieValue(value = "SESSION", required = false) String session,
                 @PathVariable String id, @RequestParam String additionalComments) {
-        if (!AuthenticationController.isValidSession(session)) {
+        if (!AuthenticationController.isValidSession(db, session)) {
             return "redirect:/login";
         }
-        if (!AuthenticationController.isAdminSession(session)) {
+        if (!AuthenticationController.isAdminSession(db, session)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only admins can edit incident notes");
         }
 
@@ -541,19 +554,19 @@ public class WebController {
     @PostMapping({"/incident/{id}/delete"})
     public String deleteIncident(@CookieValue(value = "SESSION", required = false) String session,
                 @PathVariable String id) {
-        if (!AuthenticationController.isValidSession(session)) {
+        if (!AuthenticationController.isValidSession(db, session)) {
             return "redirect:/login";
         }
 
         IncidentData data = loadIncidentData();
         // Admins may delete anything; users may delete only their own reports.
-        Incident target = reportedBy(session, data).stream()
+        Incident target = reportedBy(db, session, data).stream()
                 .filter(incident -> incident.incidentId().equals(id))
                 .findFirst()
                 .orElse(null);
         if (target != null && db != null && data.databaseIds().contains(target.incidentId())) {
             String ownerId = data.owners().get(target.incidentId());
-            db.deleteIncident(Long.parseLong(target.incidentId()));
+            db.deleteIncident(Long.parseLong(target.incidentId()), AuthenticationController.getUserID(db, session));
             if (ownerId != null) {
                 db.createNotification(ownerId, "An incident you reported (ID " + target.incidentId() + ") was deleted.", "incident_deleted");
             }
@@ -569,15 +582,15 @@ public class WebController {
     @GetMapping({"/Images/incident-{id}"})
     public ResponseEntity<byte[]> incidentPhoto(@CookieValue(value = "SESSION", required = false) String session,
                 @PathVariable long id) {
-        if (!AuthenticationController.isValidSession(session) || db == null) {
+        if (!AuthenticationController.isValidSession(db, session) || db == null) {
             return ResponseEntity.notFound().build();
         }
 
         // Only admins and the reporting account may fetch an incident's photo
-        Incident incident = findVisibleIncident(session, loadIncidentData(), String.valueOf(id));
+        Incident incident = findVisibleIncident(db, session, loadIncidentData(), String.valueOf(id));
 
         // Photos of private incidents are only served to admins
-        if (!AuthenticationController.isAdminSession(session)
+        if (!AuthenticationController.isAdminSession(db, session)
                 && incident.hideInfo()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
@@ -621,10 +634,10 @@ public class WebController {
                     @RequestParam (defaultValue = "") String licensePlate,
                     @RequestParam (defaultValue = "") String location,
                     HttpSession httpSession) {
-        if (!AuthenticationController.isValidSession(session)) {
+        if (!AuthenticationController.isValidSession(db, session)) {
             return "redirect:/login";
         }
-        if (!AuthenticationController.isAdminSession(session)) {
+        if (!AuthenticationController.isAdminSession(db, session)) {
             return "redirect:/incident";
         }
 
@@ -659,10 +672,10 @@ public class WebController {
                         @RequestParam(required = false) @DateTimeFormat(pattern = "HH:mm") LocalTime stopTime,
                         @RequestParam(defaultValue = "false") boolean anyTime,
                         HttpSession httpSession, Model model) {
-        if (!AuthenticationController.isValidSession(session)) {
+        if (!AuthenticationController.isValidSession(db, session)) {
             return "redirect:/login";
         }
-        if (!AuthenticationController.isAdminSession(session)) {
+        if (!AuthenticationController.isAdminSession(db, session)) {
             return "redirect:/incident";
         }
         if (limit <= 0) limit = 10;
@@ -693,7 +706,7 @@ public class WebController {
         LocalDate rangeStop = (LocalDate) httpSession.getAttribute("rangeStop");
         if (!rangeAllTime && (rangeStart == null || rangeStop == null)) {
             // Current month so far, matching the calendar's default
-            rangeStop = LocalDate.now();
+            rangeStop = LocalDate.now(timeZone);
             rangeStart = rangeStop.withDayOfMonth(1);
         }
         // stop is inclusive, so include everything up to the start of the following day
@@ -767,7 +780,7 @@ public class WebController {
                         @RequestParam(defaultValue = "all") String selection,
                         @RequestBody(required = false) List<String> incidentIds,
                         HttpSession httpSession) {
-        if (!AuthenticationController.isValidSession(session)) { 
+        if (!AuthenticationController.isValidSession(db, session)) { 
             return List.of(); 
         }
 
@@ -804,7 +817,7 @@ public class WebController {
             LocalDate rangeStop = (LocalDate) httpSession.getAttribute("rangeStop");
             if (!rangeAllTime && (rangeStart == null || rangeStop == null)) {
                 // Current month so far, matching the calendar's default
-                rangeStop = LocalDate.now();
+                rangeStop = LocalDate.now(timeZone);
                 rangeStart = rangeStop.withDayOfMonth(1);
             }
             // stop is inclusive, so include everything up to the start of the following day
@@ -842,7 +855,7 @@ public class WebController {
     @GetMapping({"/api/models"}) @ResponseBody
     public List<String> vehicleModels(@CookieValue(value = "SESSION", required = false) String session, 
                         @RequestParam(defaultValue = "") String vehicleMake) {
-        if (!AuthenticationController.isAdminSession(session) || db == null) {
+        if (!AuthenticationController.isAdminSession(db, session) || db == null) {
             return List.of();
         }
 
@@ -936,15 +949,19 @@ public class WebController {
 
     @GetMapping({"/settings"})
     public String settings(@CookieValue(value = "SESSION", required = false) String session, Model model) {
-        if (!AuthenticationController.isValidSession(session)) {
+        if (!AuthenticationController.isValidSession(db, session)) {
             return "redirect:/login";
         }
         if (model == null) {
             model = new ExtendedModelMap();
         }
-        AuthenticationController.Session sess = AuthenticationController.getSession(session);
-        String username = sess == null ? "" : sess.username();
-        String fullName = sess == null ? "" : sess.fullName();
+        AuthenticationController.Session sess = AuthenticationController.getSession(db, session);
+        String username = "";
+        String fullName = "";
+        if (sess != null) {
+            username = sess.username();
+            fullName = db.getFullName(sess.userId());
+        }
         model.addAttribute("username", username);
         model.addAttribute("accountUsername", username);
         model.addAttribute("currentUsername", username);
@@ -1039,7 +1056,7 @@ public class WebController {
     }
 
     public String updateUsername(String session, String newUsername, Model model) {
-        if (!AuthenticationController.isValidSession(session)) {
+        if (!AuthenticationController.isValidSession(db, session)) {
             return "redirect:/login";
         }
         AuthenticationController.updateUsername(db, session, newUsername);
@@ -1079,7 +1096,7 @@ public class WebController {
     }
 
     public String updateFullName(String session, String newFullName, Model model) {
-        if (!AuthenticationController.isValidSession(session)) {
+        if (!AuthenticationController.isValidSession(db, session)) {
             return "redirect:/login";
         }
         AuthenticationController.updateFullName(db, session, newFullName);
@@ -1107,7 +1124,7 @@ public class WebController {
     public String updatePasswordForm(@CookieValue(value = "SESSION", required = false) String session,
                                      @RequestParam(required = false) String currentPassword,
                                      @RequestParam(required = false) String newPassword) {
-        if (!AuthenticationController.isValidSession(session)) {
+        if (!AuthenticationController.isValidSession(db, session)) {
             return "redirect:/login";
         }
         if (AuthenticationController.updatePassword(db, session, currentPassword, newPassword)) {
@@ -1158,10 +1175,10 @@ public class WebController {
     }
 
     public String reportBug(String session, String bugReport, Model model) {
-        if (!AuthenticationController.isValidSession(session)) {
+        if (!AuthenticationController.isValidSession(db, session)) {
             return "redirect:/login";
         }
-        if (AuthenticationController.isAdminSession(session)) {
+        if (AuthenticationController.isAdminSession(db, session)) {
             return "redirect:/settings";
         }
         String text = bugReport == null ? "" : bugReport.trim();
@@ -1228,11 +1245,11 @@ public class WebController {
     }
 
     public String updateNotificationDotEnabled(String session, boolean enabled, Model model) {
-        if (!AuthenticationController.isValidSession(session)) {
+        if (!AuthenticationController.isValidSession(db, session)) {
             return "redirect:/login";
         }
         if (db != null) {
-            AuthenticationController.Session sess = AuthenticationController.getSession(session);
+            AuthenticationController.Session sess = AuthenticationController.getSession(db, session);
             if (sess != null) {
                 db.updateNotificationDotEnabled(sess.userId(), enabled);
             }
@@ -1264,7 +1281,7 @@ public class WebController {
     }
 
     public String deleteNotification(String session, Long notificationId, String message, Model model) {
-        if (!AuthenticationController.isValidSession(session)) {
+        if (!AuthenticationController.isValidSession(db, session)) {
             return "redirect:/login";
         }
         String bugText = message != null && message.startsWith("Bug reported: ")
@@ -1273,7 +1290,7 @@ public class WebController {
         SEEN_BUG_REPORTS.remove(bugText);
 
         if (db != null) {
-            AuthenticationController.Session sess = AuthenticationController.getSession(session);
+            AuthenticationController.Session sess = AuthenticationController.getSession(db, session);
             if (sess != null && notificationId != null && notificationId > 0) {
                 db.deleteNotification(sess.userId(), notificationId);
             }

@@ -19,6 +19,8 @@
     // Time-of-day window as minutes after midnight, applied on every day of the range; null means any time
     var startTime = null;
     var stopTime = null;
+    // The last range the user picked is kept for this browser tab so it carries across pages
+    var STORAGE_KEY = 'incidentDateRange';
 
     // Lets pages react to a completed range; stopDate is inclusive.
     // "All dates" is announced with both dates null; "any time of day" with both times null.
@@ -60,6 +62,44 @@
                 includes: includes
             }
         }));
+    }
+
+    // "yyyy-MM-dd" for a local date
+    function isoDate(date) {
+        var month = String(date.getMonth() + 1).padStart(2, '0');
+        var day = String(date.getDate()).padStart(2, '0');
+        return date.getFullYear() + '-' + month + '-' + day;
+    }
+
+    // Minutes after midnight to "HH:mm" for a time input
+    function isoTime(minutes) {
+        return String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
+    }
+
+    // Called only when the user picks a range, so each page keeps its own default until then
+    function saveRange() {
+        var saved = { start: null, stop: null, startTime: startTime, stopTime: stopTime };
+        if (startDate !== null) {
+            saved.start = isoDate(startDate);
+            saved.stop = isoDate(stopDate);
+        }
+        try {
+            sessionStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+        } catch (e) {
+            // Storage blocked (e.g. some private modes): the range just won't carry over
+        }
+    }
+
+    function loadSavedRange() {
+        try {
+            var text = sessionStorage.getItem(STORAGE_KEY);
+            if (!text) {
+                return null;
+            }
+            return JSON.parse(text);
+        } catch (e) {
+            return null;
+        }
     }
 
     // "HH:mm" from a time input to minutes after midnight, or null when empty
@@ -136,6 +176,7 @@
         showRangeText();
         // Wait for the stop date if a new date range is half picked
         if (startDate === null || stopDate !== null) {
+            saveRange();
             announceRange();
         }
     }
@@ -170,6 +211,7 @@
         showRangeText();
         highlightSelection();
         if (stopDate !== null) {
+            saveRange();
             announceRange();
         }
     }
@@ -257,6 +299,7 @@
         showRangeText();
         allTimeButton.setAttribute('aria-pressed', 'true');
         highlightSelection();
+        saveRange();
         announceRange();
         setOpen(false);
     });
@@ -300,6 +343,44 @@
         stopTime = parseTime(dateRange.dataset.timeStop);
         timeToggle.checked = true;
         timesRow.hidden = false;
+    }
+
+    // A range the user picked on another page overrides the page's default.
+    // On reports this differs from the server's range, so its listener reloads once with the picked range.
+    var saved = loadSavedRange();
+    if (saved !== null) {
+        var savedStart = null;
+        var savedStop = null;
+        if (saved.start && saved.stop) {
+            savedStart = parseIsoDate(saved.start);
+            savedStop = parseIsoDate(saved.stop);
+        }
+        var datesValid = savedStart === null || (!isNaN(savedStart.getTime()) && !isNaN(savedStop.getTime()));
+        if (datesValid) {
+            startDate = savedStart;
+            stopDate = savedStop;
+            if (startDate === null) {
+                allTimeButton.setAttribute('aria-pressed', 'true');
+            } else {
+                allTimeButton.setAttribute('aria-pressed', 'false');
+                shownMonth = new Date(startDate.getFullYear(), startDate.getMonth(), 1);
+            }
+        }
+        if (typeof saved.startTime === 'number' && typeof saved.stopTime === 'number') {
+            startTime = saved.startTime;
+            stopTime = saved.stopTime;
+            startTimeInput.value = isoTime(startTime);
+            stopTimeInput.value = isoTime(stopTime);
+            timeToggle.checked = true;
+            timesRow.hidden = false;
+        } else {
+            startTime = null;
+            stopTime = null;
+            startTimeInput.value = '';
+            stopTimeInput.value = '';
+            timeToggle.checked = false;
+            timesRow.hidden = true;
+        }
     }
     showRangeText();
     announceRange();

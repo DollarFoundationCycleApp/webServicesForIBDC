@@ -89,9 +89,12 @@ CREATE TABLE IF NOT EXISTS users (
     email VARCHAR(255) UNIQUE NOT NULL,              -- Email address from sign-up
     password_hash VARCHAR(255) NOT NULL,             -- SHA-256 hash of the password
     is_admin TINYINT(1) DEFAULT 0 NOT NULL,          -- Set true for Admin accounts
+    is_superadmin TINYINT(1) UNIQUE NULL DEFAULT NULL, 
     is_suspended TINYINT(1) DEFAULT 0 NOT NULL,      -- Set true for suspended accounts
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT is_superadmin_admin
+        CHECK (is_superadmin IS NULL OR (is_superadmin = 1 AND is_admin = 1))
 );
 
 -- Upgrading an existing database: the columns above were added for the web
@@ -115,4 +118,32 @@ CREATE TABLE IF NOT EXISTS sessions (
         ON DELETE CASCADE ON UPDATE CASCADE,
     INDEX idx_auth_token_hash (auth_token_hash),
     INDEX idx_user_id (user_id)
+);
+
+-- Logs changes made to user accounts
+CREATE TABLE IF NOT EXISTS log_user_changes (
+    log_id BIGINT AUTO_iNCREMENT PRIMARY KEY,
+    target_user_id VARCHAR(255) NULL,               -- User the change is made from
+    actor_user_id VARCHAR(255) NULL,                -- User that made the change
+    action VARCHAR(50) NOT NULL,                    -- The action performed
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (target_user_id) REFERENCES users(user_id)
+        ON DELETE SET NULL ON UPDATE CASCADE,
+    FOREIGN KEY (actor_user_id) REFERENCES users(user_id)
+        ON DELETE SET NULL ON UPDATE CASCADE,
+    INDEX idx_target_user_id (target_user_id),
+    INDEX idx_created_at (created_at)
+);
+
+-- Logs changes made to incidents
+CREATE TABLE IF NOT EXISTS log_incident_changes (
+    log_id BIGINT AUTO_iNCREMENT PRIMARY KEY,
+    incident_id BIGINT NULL,                        -- Incident ID the change is made to
+    actor_user_id VARCHAR(255) NULL,                -- User that made the change
+    action VARCHAR(50) NOT NULL,                    -- The action performed
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (actor_user_id) REFERENCES users(user_id)
+        ON DELETE SET NULL ON UPDATE CASCADE,
+    INDEX idx_incident_id (incident_id),
+    INDEX idx_created_at (created_at)
 );

@@ -34,6 +34,13 @@
             <hr class="settings-divider" />
 
             <form th:action="@{/settings/password}" method="post" class="settings-form">
+                <p class="settings-current" th:if="${param.passwordChanged}">Password updated. Other devices have been signed out.</p>
+                <p class="settings-current" th:if="${param.passwordError}">Password not changed. Check your current password and try again.</p>
+                <label for="currentPassword">Current password</label>
+                <div class="settings-row">
+                    <input type="password" id="currentPassword" name="currentPassword"
+                           placeholder="Current password" required autocomplete="current-password" />
+                </div>
                 <label for="newPassword">New password</label>
                 <div class="settings-row">
                     <input type="password" id="newPassword" name="newPassword"

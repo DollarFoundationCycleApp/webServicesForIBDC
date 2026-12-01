@@ -1,10 +1,14 @@
 package Server.WebPage;
 
+import java.time.DayOfWeek;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -56,6 +60,7 @@ public class WebController {
     private double mapZoom;
 
     private static final DateTimeFormatter DISPLAY_TIME = DateTimeFormatter.ofPattern("MM/dd/yyyy h:mm a");
+    private static final DateTimeFormatter TIME_INPUT = DateTimeFormatter.ofPattern("HH:mm");
 
     // Matches the textarea's maxlength; fits in the TEXT column even at 4 bytes per character
     private static final int MAX_ADDITIONAL_COMMENTS_LENGTH = 5000;
@@ -83,8 +88,28 @@ public class WebController {
 
     private static List<Incident> loadSampleIncidents() {
         try {
-            return List.copyOf(MAPPER.readValue(new ClassPathResource("/SampleIncidents.json").getInputStream(),
-                    SampleFile.class).incidents());
+            List<Incident> incidents = MAPPER.readValue(
+                    new ClassPathResource("/SampleIncidents.json").getInputStream(), SampleFile.class).incidents();
+            return incidents.stream()
+                    .map(incident -> new Incident(
+                            incident.incidentId(),
+                            incident.latitude(),
+                            incident.longitude(),
+                            LocationModel.nearestCity(incident.latitude(), incident.longitude()),
+                            incident.licensePlate(),
+                            incident.imageId(),
+                            incident.injurySeverity(),
+                            incident.driverPresent(),
+                            incident.driverInformation(),
+                            incident.additionalComments(),
+                            incident.vehicleMake(),
+                            incident.vehicleModel(),
+                            incident.vehicleColor(),
+                            incident.vehicleYear(),
+                            incident.createdTime(),
+                            incident.hideInfo(),
+                            incident.extraComment()))
+                    .toList();
         } catch (Exception e) {
             throw new RuntimeException("Failed to load sample incidents", e);
         }
@@ -205,6 +230,7 @@ public class WebController {
                 String.valueOf(incidentId),
                 ((Number) row.get("latitude")).doubleValue(),
                 ((Number) row.get("longitude")).doubleValue(),
+                text(row.get("location")),
                 text(row.get("license_plate")),
                 "incident-" + incidentId,
                 "Unknown",
@@ -246,8 +272,124 @@ public class WebController {
         if (!AuthenticationController.isAdminSession(session)) {
             return "redirect:/incident";
         }
-        model.addAttribute("incidents", visibleTo(session, newestFirst(loadIncidentData().incidents())));
+        List<Incident> incidents = visibleTo(session, newestFirst(loadIncidentData().incidents()));
+        model.addAttribute("incidents", incidents);
+
+        // Incident % change for each period compared to the one before it
+        // Database incidents are stored in UTC, so periods are measured in UTC too
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        List<Map<String, Object>> incidentTrends = new ArrayList<>();
+        for (Period p : Period.values()) {
+            LocalDateTime currentStart = p.start(now);
+            LocalDateTime previousStart = p.shift(currentStart, -1);
+            LocalDateTime nextStart = p.shift(currentStart, 1);
+            long currentCount = countBetween(incidents, currentStart, nextStart);
+            long previousCount = countBetween(incidents, previousStart, currentStart);
+            incidentTrends.add(trend(p.label, currentCount, previousCount, p.unit));
+        }
+        model.addAttribute("incidentCount", incidents.size());
+        model.addAttribute("incidentTrends", incidentTrends);
+
+        long userCount = 0;
+        if (db != null) {
+            userCount = db.countUsers();
+        }
+        model.addAttribute("userCount", userCount);
+
+        // Distinct users active in the last 24 hours, compared with the 24 hours before that
+        Instant nowInstant = Instant.now();
+        Instant dayAgo = nowInstant.minus(Duration.ofHours(24));
+        Instant twoDaysAgo = nowInstant.minus(Duration.ofHours(48));
+        long activeUsers = AuthenticationController.countActiveUsers(dayAgo, nowInstant.plusSeconds(1));
+        long previousActiveUsers = AuthenticationController.countActiveUsers(twoDaysAgo, dayAgo);
+        model.addAttribute("activeUserCount", activeUsers);
+        model.addAttribute("activeUserTrend", trend("", activeUsers, previousActiveUsers, "24hrs"));
         return "dashboardView";
+    }
+
+    /** Label, "↑ 12%" style text, and up/down direction comparing a count with the previous period's. */
+    private static Map<String, Object> trend(String label, long currentCount, long previousCount, String unit) {
+        String text;
+        String direction;
+        if (previousCount == 0 && currentCount == 0) {
+            text = "0%";
+            direction = "";
+        } else if (previousCount == 0) {
+            text = "↑ new (none last " + unit + ")";
+            direction = "up";
+        } else {
+            long percent = Math.round(Math.abs(currentCount - previousCount) * 100.0 / previousCount);
+            if (currentCount > previousCount) {
+                text = "↑ " + percent + "%";
+                direction = "up";
+            } else if (currentCount < previousCount) {
+                text = "↓ " + percent + "%";
+                direction = "down";
+            } else {
+                text = "0%";
+                direction = "";
+            }
+        }
+
+        Map<String, Object> trend = new HashMap<>();
+        trend.put("label", label);
+        trend.put("text", text);
+        trend.put("direction", direction);
+        return trend;
+    }
+
+    /**
+     * Dashboard reporting periods. Each period is aligned to the calendar
+     * (today, this week starting Monday, this month, this meteorological
+     * season, this year) and compared against the period right before it.
+     */
+    private enum Period {
+        DAILY("Daily", "day"),
+        WEEKLY("Weekly", "week"),
+        MONTHLY("Monthly", "month"),
+        SEASONAL("Seasonal", "season"),
+        YEARLY("Yearly", "year");
+
+        private final String label;
+        private final String unit;
+
+        Period(String label, String unit) {
+            this.label = label;
+            this.unit = unit;
+        }
+
+        /** Start of the period containing the given time. */
+        LocalDateTime start(LocalDateTime now) {
+            LocalDate today = now.toLocalDate();
+            return switch (this) {
+                case DAILY -> today.atStartOfDay();
+                case WEEKLY -> today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).atStartOfDay();
+                case MONTHLY -> today.withDayOfMonth(1).atStartOfDay();
+                // Seasons start in Dec (winter), Mar (spring), Jun (summer), Sep (fall)
+                case SEASONAL -> today.withDayOfMonth(1)
+                        .minusMonths(today.getMonthValue() % 3)
+                        .atStartOfDay();
+                case YEARLY -> today.withDayOfYear(1).atStartOfDay();
+            };
+        }
+
+        /** Move a period start by the given number of periods (-1 = previous, 1 = next). */
+        LocalDateTime shift(LocalDateTime start, int amount) {
+            return switch (this) {
+                case DAILY -> start.plusDays(amount);
+                case WEEKLY -> start.plusWeeks(amount);
+                case MONTHLY -> start.plusMonths(amount);
+                case SEASONAL -> start.plusMonths(3L * amount);
+                case YEARLY -> start.plusYears(amount);
+            };
+        }
+    }
+
+    /** Count incidents created in [from, to). */
+    private static long countBetween(List<Incident> incidents, LocalDateTime from, LocalDateTime to) {
+        return incidents.stream()
+                .filter(i -> !i.createdTime().isBefore(from) && i.createdTime().isBefore(to))
+                .count();
     }
 
     @GetMapping({"/heatmap"})
@@ -268,28 +410,31 @@ public class WebController {
         // Plain values only, so they serialize cleanly into the page script
         model.addAttribute("incidents", data.incidents().stream()
                 .map(incident -> {Map<String, Object> fields = new HashMap<>();
-                        fields.put("incidentId", incident.incidentId());
                         fields.put("latitude", incident.latitude());
                         fields.put("longitude", incident.longitude());
-                        fields.put("injurySeverity", incident.injurySeverity());
-                        fields.put("driverPresent", incident.driverPresent());
-                        fields.put("vehicleMake", incident.vehicleMake());
-                        fields.put("vehicleModel", incident.vehicleModel());
-                        fields.put("vehicleColor", incident.vehicleColor());
-                        fields.put("vehicleYear", incident.vehicleYear());
-                        fields.put("createdTime", incident.createdTime().format(DISPLAY_TIME));
                         // Machine-readable timestamp so heatmap.js can filter incidents by the calendar's date range
                         fields.put("createdIso", incident.createdTime().toString());
-                        fields.put("hideInfo", incident.hideInfo());
-                        // Admins can open every incident; everyone else only their own reports.
-                        fields.put("canViewDetails", isAdmin
-                                || (userId != null && userId.equals(data.owners().get(incident.incidentId()))));
-                        
-                        if (!incident.hideInfo()) {
-                                fields.put("imageId", incident.imageId());
-                                fields.put("licensePlate", incident.licensePlate());
-                                fields.put("driverInformation", incident.driverInformation());
-                                fields.put("extraComment", incident.extraComment());
+                        if (isAdmin) {
+                            fields.put("incidentId", incident.incidentId());
+                            fields.put("location", incident.location());
+                            fields.put("injurySeverity", incident.injurySeverity());
+                            fields.put("driverPresent", incident.driverPresent());
+                            fields.put("vehicleMake", incident.vehicleMake());
+                            fields.put("vehicleModel", incident.vehicleModel());
+                            fields.put("vehicleColor", incident.vehicleColor());
+                            fields.put("vehicleYear", incident.vehicleYear());
+                            fields.put("createdTime", incident.createdTime().format(DISPLAY_TIME));
+                            fields.put("hideInfo", incident.hideInfo());
+                            // Admins can open every incident; everyone else only their own reports.
+                            fields.put("canViewDetails", isAdmin
+                                    || (userId != null && userId.equals(data.owners().get(incident.incidentId()))));
+                            
+                            if (!incident.hideInfo()) {
+                                    fields.put("imageId", incident.imageId());
+                                    fields.put("licensePlate", incident.licensePlate());
+                                    fields.put("driverInformation", incident.driverInformation());
+                                    fields.put("extraComment", incident.extraComment());
+                            }
                         }
                         return fields;
                 }).toList());
@@ -500,6 +645,8 @@ public class WebController {
      * allTime=true. It is kept in the session like the other filters so the
      * page buttons keep it; with no range chosen yet the 1st of the current
      * month through today is used, matching the calendar's default.
+     * The time-of-day window arrives as startTime/stopTime ("HH:mm") or
+     * anyTime=true, and is kept in the session the same way.
      */
     @GetMapping({"/reports"})
     public String reports(@CookieValue(value = "SESSION", required = false) String session,
@@ -508,6 +655,9 @@ public class WebController {
                         @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,
                         @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate stop,
                         @RequestParam(defaultValue = "false") boolean allTime,
+                        @RequestParam(required = false) @DateTimeFormat(pattern = "HH:mm") LocalTime startTime,
+                        @RequestParam(required = false) @DateTimeFormat(pattern = "HH:mm") LocalTime stopTime,
+                        @RequestParam(defaultValue = "false") boolean anyTime,
                         HttpSession httpSession, Model model) {
         if (!AuthenticationController.isValidSession(session)) {
             return "redirect:/login";
@@ -550,16 +700,26 @@ public class WebController {
         LocalDateTime rangeFrom = rangeAllTime ? null : rangeStart.atStartOfDay();
         LocalDateTime rangeUntil = rangeAllTime ? null : rangeStop.plusDays(1).atStartOfDay();
 
+        if (anyTime) {
+            httpSession.removeAttribute("rangeStartTime");
+            httpSession.removeAttribute("rangeStopTime");
+        } else if (startTime != null && stopTime != null) {
+            httpSession.setAttribute("rangeStartTime", startTime);
+            httpSession.setAttribute("rangeStopTime", stopTime);
+        }
+        LocalTime timeFrom = (LocalTime) httpSession.getAttribute("rangeStartTime");
+        LocalTime timeUntil = (LocalTime) httpSession.getAttribute("rangeStopTime");
+
         List<Incident> filteredIncidents = loadIncidentData().incidents().stream()
                 .filter(incident -> rangeFrom == null
                         || (!incident.createdTime().isBefore(rangeFrom) && incident.createdTime().isBefore(rangeUntil)))
+                .filter(incident -> timeFilter(incident, timeFrom, timeUntil))
                 .filter(incident -> keywordFilter(incident, keyword))
                 .filter(incident -> vehicleFilter(incident, vehicleMake, vehicleModel, vehicleColor))
                 .filter(incident -> yearFilter(incident, startYear, endYear))
                 .filter(incident -> licensePlate == null ? true : 
                             incident.licensePlate().toLowerCase().contains(licensePlate.toLowerCase()))
-                .filter(incident -> location == null ? true : true)
-                            //incident.location().toLowerCase().contains(location.toLowerCase()))
+                .filter(incident -> location == null ? true : incident.location().toLowerCase().contains(location.toLowerCase()))
                 .sorted(Comparator.comparing(Incident::createdTime).reversed())
                 .toList();
 
@@ -586,70 +746,97 @@ public class WebController {
         model.addAttribute("rangeAllTime", rangeAllTime);
         model.addAttribute("rangeStart", rangeAllTime ? null : rangeStart.toString());
         model.addAttribute("rangeStop", rangeAllTime ? null : rangeStop.toString());
+        // "HH:mm", the format the calendar's time inputs use
+        if (timeFrom != null && timeUntil != null) {
+            model.addAttribute("rangeStartTime", timeFrom.format(TIME_INPUT));
+            model.addAttribute("rangeStopTime", timeUntil.format(TIME_INPUT));
+        }
 
         return "reportsView";
+    }
+
+    /** Compatibility overload for callers that do not use the time-of-day filter. */
+    public String reports(String session, int pageNum, int limit, LocalDate start, LocalDate stop,
+                          boolean allTime, HttpSession httpSession, Model model) {
+        return reports(session, pageNum, limit, start, stop, allTime, null, null, false, httpSession, model);
     }
 
     @PostMapping("/reports/export") @ResponseBody 
     public List<Map<String, Object>> expoertIncidents(
                         @CookieValue(value = "SESSION", required = false) String session, 
-                        @RequestParam(defaultValue = "false") boolean all,
+                        @RequestParam(defaultValue = "all") String selection,
                         @RequestBody(required = false) List<String> incidentIds,
                         HttpSession httpSession) {
         if (!AuthenticationController.isValidSession(session)) { 
             return List.of(); 
         }
 
-        String keyword = (String) httpSession.getAttribute("keyword");
-        String vehicleMake = (String) httpSession.getAttribute("vehicleMake");
-        String vehicleModel = (String) httpSession.getAttribute("vehicleModel");
-        String vehicleColor = (String) httpSession.getAttribute("vehicleColor");
-        Integer startYearAtt = (Integer) httpSession.getAttribute("startYear");
-        int startYear = startYearAtt == null ? -1 : startYearAtt;
-        Integer endYearAtt = (Integer) httpSession.getAttribute("endYear");
-        int endYear = endYearAtt == null ? -1 : endYearAtt;
-        String licensePlate = (String) httpSession.getAttribute("licensePlate");
-        String location = (String) httpSession.getAttribute("location");
+        List<Incident> filteredIncidents = new ArrayList<>();
 
-        boolean rangeAllTime = Boolean.TRUE.equals(httpSession.getAttribute("rangeAllTime"));
-        LocalDate rangeStart = (LocalDate) httpSession.getAttribute("rangeStart");
-        LocalDate rangeStop = (LocalDate) httpSession.getAttribute("rangeStop");
-        if (!rangeAllTime && (rangeStart == null || rangeStop == null)) {
-            // Current month so far, matching the calendar's default
-            rangeStop = LocalDate.now();
-            rangeStart = rangeStop.withDayOfMonth(1);
-        }
-        // stop is inclusive, so include everything up to the start of the following day
-        LocalDateTime rangeFrom = rangeAllTime ? null : rangeStart.atStartOfDay();
-        LocalDateTime rangeUntil = rangeAllTime ? null : rangeStop.plusDays(1).atStartOfDay();
-
-        List<Incident> filteredIncidents = loadIncidentData().incidents().stream()
-                .filter(incident -> rangeFrom == null
-                        || (!incident.createdTime().isBefore(rangeFrom) && incident.createdTime().isBefore(rangeUntil)))
-                .filter(incident -> keywordFilter(incident, keyword))
-                .filter(incident -> vehicleFilter(incident, vehicleMake, vehicleModel, vehicleColor))
-                .filter(incident -> yearFilter(incident, startYear, endYear))
-                .filter(incident -> licensePlate == null ? true : 
-                            incident.licensePlate().toLowerCase().contains(licensePlate.toLowerCase()))
-                .filter(incident -> location == null ? true : true)
-                            //incident.location().toLowerCase().contains(location.toLowerCase()))
-                .sorted(Comparator.comparing(Incident::createdTime).reversed())
-                .toList();
-        
-        return filteredIncidents.stream()
-                .filter(i -> all || incidentIds.contains(i.incidentId()))
+        if (selection.equals("all")) {
+            return loadIncidentData().incidents().stream()
                 .sorted(Comparator.comparing(Incident::createdTime).reversed())
                 .map(i -> {
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("Incident ID", i.incidentId());
                     row.put("Date", i.createdTime().format(DISPLAY_TIME));
-                    row.put("Location", i.latitude() + ", " + i.longitude());
+                    row.put("Location", i.location());
                     row.put("Vehicle", i.vehicleColor() + " " + i.vehicleYear() + 
                         " " + i.vehicleMake() + " " + i.vehicleModel());
                     row.put("License Plate", i.licensePlate());
                     row.put("Driver Present", i.driverPresent() ? "Yes" : "No");
                     return row;
                 }).toList();
+        } else {
+            String keyword = (String) httpSession.getAttribute("keyword");
+            String vehicleMake = (String) httpSession.getAttribute("vehicleMake");
+            String vehicleModel = (String) httpSession.getAttribute("vehicleModel");
+            String vehicleColor = (String) httpSession.getAttribute("vehicleColor");
+            Integer startYearAtt = (Integer) httpSession.getAttribute("startYear");
+            int startYear = startYearAtt == null ? -1 : startYearAtt;
+            Integer endYearAtt = (Integer) httpSession.getAttribute("endYear");
+            int endYear = endYearAtt == null ? -1 : endYearAtt;
+            String licensePlate = (String) httpSession.getAttribute("licensePlate");
+            String location = (String) httpSession.getAttribute("location");
+
+            boolean rangeAllTime = Boolean.TRUE.equals(httpSession.getAttribute("rangeAllTime"));
+            LocalDate rangeStart = (LocalDate) httpSession.getAttribute("rangeStart");
+            LocalDate rangeStop = (LocalDate) httpSession.getAttribute("rangeStop");
+            if (!rangeAllTime && (rangeStart == null || rangeStop == null)) {
+                // Current month so far, matching the calendar's default
+                rangeStop = LocalDate.now();
+                rangeStart = rangeStop.withDayOfMonth(1);
+            }
+            // stop is inclusive, so include everything up to the start of the following day
+            LocalDateTime rangeFrom = rangeAllTime ? null : rangeStart.atStartOfDay();
+            LocalDateTime rangeUntil = rangeAllTime ? null : rangeStop.plusDays(1).atStartOfDay();
+            LocalTime timeFrom = (LocalTime) httpSession.getAttribute("rangeStartTime");
+            LocalTime timeUntil = (LocalTime) httpSession.getAttribute("rangeStopTime");
+
+            return loadIncidentData().incidents().stream()
+                    .filter(i -> selection.equals("filtered") || incidentIds.contains(i.incidentId()))
+                    .filter(incident -> rangeFrom == null
+                            || (!incident.createdTime().isBefore(rangeFrom) && incident.createdTime().isBefore(rangeUntil)))
+                    .filter(incident -> timeFilter(incident, timeFrom, timeUntil))
+                    .filter(incident -> keywordFilter(incident, keyword))
+                    .filter(incident -> vehicleFilter(incident, vehicleMake, vehicleModel, vehicleColor))
+                    .filter(incident -> yearFilter(incident, startYear, endYear))
+                    .filter(incident -> licensePlate == null ? true : 
+                                incident.licensePlate().toLowerCase().contains(licensePlate.toLowerCase()))
+                    .filter(incident -> location == null ? true : incident.location().toLowerCase().contains(location.toLowerCase()))
+                    .sorted(Comparator.comparing(Incident::createdTime).reversed())
+                    .map(i -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("Incident ID", i.incidentId());
+                    row.put("Date", i.createdTime().format(DISPLAY_TIME));
+                    row.put("Location", i.location());
+                    row.put("Vehicle", i.vehicleColor() + " " + i.vehicleYear() + 
+                        " " + i.vehicleMake() + " " + i.vehicleModel());
+                    row.put("License Plate", i.licensePlate());
+                    row.put("Driver Present", i.driverPresent() ? "Yes" : "No");
+                    return row;
+                }).toList();
+        }
     }
 
     @GetMapping({"/api/models"}) @ResponseBody
@@ -691,6 +878,23 @@ public class WebController {
         boolean colorMatches = vehicleColor == null || vehicleColor.isEmpty() || 
             incident.vehicleColor().toLowerCase().contains(vehicleColor.toLowerCase());
         return makeMatches && modelMatches && colorMatches;
+    }
+
+    /**
+     * Time-of-day window on every day; null means any time. The stop minute is
+     * inclusive, and a start after the stop wraps past midnight (22:00 - 02:00).
+     */
+    private static boolean timeFilter(Incident incident, LocalTime from, LocalTime until) {
+        if (from == null || until == null) {
+            return true;
+        }
+        int minute = incident.createdTime().getHour() * 60 + incident.createdTime().getMinute();
+        int fromMinute = from.getHour() * 60 + from.getMinute();
+        int untilMinute = until.getHour() * 60 + until.getMinute();
+        if (fromMinute <= untilMinute) {
+            return minute >= fromMinute && minute <= untilMinute;
+        }
+        return minute >= fromMinute || minute <= untilMinute;
     }
 
     private static boolean yearFilter(Incident incident, int startYear, int endYear) {
@@ -898,52 +1102,32 @@ public class WebController {
         return updateFullName(session, newFullName, null);
     }
 
-    @PostMapping({"/settings/password"})
+    /** Change password. Requires the current password; the result is shown on the settings page. */
+    @PostMapping({"/settings/password", "/settings/update-password"})
     public String updatePasswordForm(@CookieValue(value = "SESSION", required = false) String session,
-                                    @RequestParam(required = false) String newPassword,
-                                    @RequestParam(required = false) String password,
-                                    Model model) {
-        return updatePassword(session, newPassword != null ? newPassword : password, model);
-    }
-
-    @PostMapping({"/settings/update-password"})
-    public String updatePasswordForm2(@CookieValue(value = "SESSION", required = false) String session,
-                                     @RequestParam(required = false) String newPassword,
-                                     @RequestParam(required = false) String password,
-                                     Model model) {
-        return updatePassword(session, newPassword != null ? newPassword : password, model);
-    }
-
-    public String updatePassword(String session, String newPassword) {
-        return updatePassword(session, newPassword, null);
-    }
-
-    public String updatePassword(String session, String newPassword, Model model) {
+                                     @RequestParam(required = false) String currentPassword,
+                                     @RequestParam(required = false) String newPassword) {
         if (!AuthenticationController.isValidSession(session)) {
             return "redirect:/login";
         }
-        AuthenticationController.updatePassword(db, session, newPassword);
-        return "redirect:/settings";
+        if (AuthenticationController.updatePassword(db, session, currentPassword, newPassword)) {
+            return "redirect:/settings?passwordChanged";
+        }
+        return "redirect:/settings?passwordError";
     }
 
-    public String updateAccountPassword(String session, String newPassword) {
-        return updatePassword(session, newPassword, null);
-    }
-
-    public String changePassword(String session, String newPassword) {
-        return updatePassword(session, newPassword, null);
-    }
-
-    public String setPassword(String session, String newPassword) {
-        return updatePassword(session, newPassword, null);
-    }
-
-    private static final List<String> BUG_REPORTS = new ArrayList<>();
+    // Bug reports are kept in memory until the admin notification system exists.
+    // Capped so a user cannot fill the server's memory by submitting reports in a loop.
+    private static final int MAX_BUG_REPORTS = 500;
+    private static final int MAX_BUG_REPORT_LENGTH = 2000;
+    private static final List<String> BUG_REPORTS = java.util.Collections.synchronizedList(new ArrayList<>());
     private static final List<String> UNREAD_BUG_REPORTS = new ArrayList<>();
     private static final List<String> SEEN_BUG_REPORTS = new ArrayList<>();
 
     public static List<String> getBugReports() {
-        return BUG_REPORTS;
+        synchronized (BUG_REPORTS) {
+            return List.copyOf(BUG_REPORTS);
+        }
     }
 
     public static List<String> getUnreadBugReports() {
@@ -981,7 +1165,10 @@ public class WebController {
             return "redirect:/settings";
         }
         String text = bugReport == null ? "" : bugReport.trim();
-        if (!text.isEmpty()) {
+        if (text.length() > MAX_BUG_REPORT_LENGTH) {
+            text = text.substring(0, MAX_BUG_REPORT_LENGTH);
+        }
+        if (!text.isEmpty() && BUG_REPORTS.size() < MAX_BUG_REPORTS) {
             BUG_REPORTS.add(text);
             if (db != null) {
                 List<String> adminIds = db.getAdminUserIds();

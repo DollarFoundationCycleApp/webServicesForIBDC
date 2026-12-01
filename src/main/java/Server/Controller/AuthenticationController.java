@@ -1,16 +1,26 @@
 package Server.Controller;
 
-import java.security.MessageDigest;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedDeque;
 
 import Server.Model.DatabaseCommunicationContext;
 
 public class AuthenticationController {
     private static final ConcurrentHashMap<String, Session> activeSessions = new ConcurrentHashMap<>();
+
+    /** One sign-in or authenticated request by a user. */
+    private record Activity(String userId, Instant time) {}
+
+    // Recent user activity, oldest first. Kept in memory only, so it resets when the server restarts.
+    private static final ConcurrentLinkedDeque<Activity> recentActivity = new ConcurrentLinkedDeque<>();
+    private static final Duration ACTIVITY_RETENTION = Duration.ofHours(48);
 
     private static final String MOCK_USER = "admin";
     private static final String MOCK_PASSWORD_HASH = hashPassword("password");
@@ -57,7 +67,7 @@ public class AuthenticationController {
      * demo account (admin/password) when no database is available, so the web
      * pages still work for local demos without MySQL running.
      *
-     * @return a session token on success, null when the credentials are wrong.
+     * @return a session token on success, null when the credentials are wrong, "suspended" when account is suspended.
      */
     public static String authenticateUser(DatabaseCommunicationContext db, String usernameOrEmail, String password) {
         if (usernameOrEmail == null || password == null) {
@@ -71,6 +81,9 @@ public class AuthenticationController {
                 String storedHash = String.valueOf(user.get("password_hash"));
                 if (!hashPassword(password).equalsIgnoreCase(storedHash)) {
                     return null;
+                }
+                if (Boolean.TRUE.equals(user.get("is_suspended"))) {
+                    return "suspended";
                 }
                 return createSession(String.valueOf(user.get("user_id")), text(user.get("username_or_email")),
                         Boolean.TRUE.equals(user.get("is_admin")), text(user.get("full_name")));
@@ -176,7 +189,28 @@ public class AuthenticationController {
     private static String createSession(String userId, String username, boolean isAdmin, String fullName) {
         String sessionId = UUID.randomUUID().toString();
         activeSessions.put(sessionId, new Session(userId, username, isAdmin, fullName));
+        recordActivity(userId);
         return sessionId;
+    }
+
+    private static void recordActivity(String userId) {
+        Instant now = Instant.now();
+        recentActivity.addLast(new Activity(userId, now));
+        Instant cutoff = now.minus(ACTIVITY_RETENTION);
+        Activity oldest = recentActivity.peekFirst();
+        while (oldest != null && oldest.time().isBefore(cutoff)) {
+            recentActivity.pollFirst();
+            oldest = recentActivity.peekFirst();
+        }
+    }
+
+    /** Number of distinct users who signed in or made a request in [from, to). */
+    public static long countActiveUsers(Instant from, Instant to) {
+        return recentActivity.stream()
+                .filter(a -> !a.time().isBefore(from) && a.time().isBefore(to))
+                .map(Activity::userId)
+                .distinct()
+                .count();
     }
 
     /** Details of the signed-in account, or null for an unknown token. */
@@ -185,7 +219,15 @@ public class AuthenticationController {
     }
 
     public static boolean isValidSession(String sessionId) {
-        return sessionId != null && activeSessions.containsKey(sessionId);
+        if (sessionId == null) {
+            return false;
+        }
+        Session session = activeSessions.get(sessionId);
+        if (session == null) {
+            return false;
+        }
+        recordActivity(session.userId());
+        return true;
     }
 
     /** True only for sessions that belong to an admin account. */
@@ -213,11 +255,9 @@ public class AuthenticationController {
             return false;
         }
         String cleaned = newUsername.trim();
-        if (db != null) {
-            try {
-                db.updateUsername(s.userId(), cleaned);
-            } catch (Exception ignored) {
-            }
+        // Only change the session if the database accepted it (e.g. the name is not already taken)
+        if (db != null && !db.updateUsername(s.userId(), cleaned)) {
+            return false;
         }
         activeSessions.put(sessionToken,
                 new AuthenticationController.Session(s.userId(), cleaned, s.isAdmin(), s.fullName()));
@@ -292,11 +332,8 @@ public class AuthenticationController {
             return false;
         }
         String cleaned = newFullName.trim();
-        if (db != null) {
-            try {
-                db.updateFullName(s.userId(), cleaned);
-            } catch (Exception ignored) {
-            }
+        if (db != null && !db.updateFullName(s.userId(), cleaned)) {
+            return false;
         }
         activeSessions.put(sessionToken,
                 new AuthenticationController.Session(s.userId(), s.username(), s.isAdmin(), cleaned));
@@ -353,90 +390,35 @@ public class AuthenticationController {
     }
 
     // ---- Password update support (for all accounts) ----
-    public static boolean updatePassword(String sessionToken, String newPassword) {
-        return updatePassword((DatabaseCommunicationContext) null, sessionToken, newPassword);
-    }
 
-    public static boolean updatePassword(DatabaseCommunicationContext db, String sessionToken, String newPassword) {
+    /**
+     * Change the signed-in user's password. The current password must be given,
+     * so a hijacked session cannot be used to take over the account. On success
+     * every other session for this user is signed out.
+     *
+     * @return true only when the current password matched and the new hash was saved.
+     */
+    public static boolean updatePassword(DatabaseCommunicationContext db, String sessionToken,
+                                         String currentPassword, String newPassword) {
         AuthenticationController.Session s = getSession(sessionToken);
-        if (s == null || newPassword == null || newPassword.trim().isEmpty()
-                || newPassword.trim().length() < MIN_PASSWORD_LENGTH) {
+        if (s == null || db == null || currentPassword == null || newPassword == null
+                || newPassword.length() < MIN_PASSWORD_LENGTH) {
             return false;
         }
-        String hash = hashPassword(newPassword.trim());
-        if (db != null) {
-            try {
-                db.updatePassword(s.userId(), hash);
-            } catch (Exception ignored) {
-            }
+        Map<String, Object> user = db.findUserByUsernameOrEmail(s.username());
+        if (user == null || !s.userId().equals(String.valueOf(user.get("user_id")))) {
+            return false;
         }
+        String storedHash = text(user.get("password_hash"));
+        if (!hashPassword(currentPassword).equalsIgnoreCase(storedHash)) {
+            return false;
+        }
+        if (!db.updatePassword(s.userId(), hashPassword(newPassword))) {
+            return false;
+        }
+        activeSessions.entrySet().removeIf(entry ->
+                !entry.getKey().equals(sessionToken) && entry.getValue().userId().equals(s.userId()));
         return true;
     }
 
-    public static boolean updatePassword(String sessionToken, DatabaseCommunicationContext db, String newPassword) {
-        return updatePassword(db, sessionToken, newPassword);
-    }
-
-    public static boolean updatePasswordHash(String sessionToken, String passwordHash) {
-        return updatePasswordHash((DatabaseCommunicationContext) null, sessionToken, passwordHash);
-    }
-
-    public static boolean updatePasswordHash(DatabaseCommunicationContext db, String sessionToken, String passwordHash) {
-        AuthenticationController.Session s = getSession(sessionToken);
-        if (s == null || passwordHash == null || passwordHash.trim().isEmpty()) {
-            return false;
-        }
-        String cleaned = passwordHash.trim();
-        if (db != null) {
-            try {
-                db.updatePasswordHash(s.userId(), cleaned);
-            } catch (Exception ignored) {
-            }
-        }
-        return true;
-    }
-
-    public static boolean updatePasswordHash(String sessionToken, DatabaseCommunicationContext db, String passwordHash) {
-        return updatePasswordHash(db, sessionToken, passwordHash);
-    }
-
-    public static boolean updateAccountPassword(String sessionToken, String newPassword) {
-        return updatePassword((DatabaseCommunicationContext) null, sessionToken, newPassword);
-    }
-
-    public static boolean updateAccountPassword(DatabaseCommunicationContext db, String sessionToken, String newPassword) {
-        return updatePassword(db, sessionToken, newPassword);
-    }
-
-    public static boolean updateAccountPassword(String sessionToken, DatabaseCommunicationContext db, String newPassword) {
-        return updatePassword(db, sessionToken, newPassword);
-    }
-
-    public static boolean changePassword(String sessionToken, String newPassword) {
-        return updatePassword((DatabaseCommunicationContext) null, sessionToken, newPassword);
-    }
-
-    public static boolean changePassword(DatabaseCommunicationContext db, String sessionToken, String newPassword) {
-        return updatePassword(db, sessionToken, newPassword);
-    }
-
-    public static boolean changePassword(String sessionToken, DatabaseCommunicationContext db, String newPassword) {
-        return updatePassword(db, sessionToken, newPassword);
-    }
-
-    public static boolean setPassword(String sessionToken, String newPassword) {
-        return updatePassword((DatabaseCommunicationContext) null, sessionToken, newPassword);
-    }
-
-    public static boolean setPassword(DatabaseCommunicationContext db, String sessionToken, String newPassword) {
-        return updatePassword(db, sessionToken, newPassword);
-    }
-
-    public static boolean updateUserPassword(String sessionToken, String newPassword) {
-        return updatePassword((DatabaseCommunicationContext) null, sessionToken, newPassword);
-    }
-
-    public static boolean updateUserPassword(DatabaseCommunicationContext db, String sessionToken, String newPassword) {
-        return updatePassword(db, sessionToken, newPassword);
-    }
 }

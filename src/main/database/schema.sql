@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS incidents (
     timestamp_ms BIGINT NOT NULL,                   -- Incident timestamp (UTC)
     latitude DECIMAL(10,7),                         -- GPS coordinates from mobile app
     longitude DECIMAL(10,7),
+    location VARCHAR(100),                          -- location in format city, state (eg. Phoenix, AZ)
     accuracy_meters DECIMAL(8,2),                   -- Accuracy in meters
     distance_cm INT UNSIGNED,                       -- Distance to object from embedded sensor
     time_offset_ms FLOAT UNSIGNED,                    -- Sensor offset time in ms
@@ -89,6 +90,7 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash VARCHAR(255) NOT NULL,             -- SHA-256 hash of the password
     is_admin TINYINT(1) DEFAULT 0 NOT NULL,          -- Set true for Admin accounts
     notification_dot_enabled TINYINT(1) DEFAULT 1 NOT NULL, -- Show unread notification dot
+    is_suspended TINYINT(1) DEFAULT 0 NOT NULL,      -- Set true for suspended accounts
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
@@ -113,6 +115,7 @@ CREATE TABLE IF NOT EXISTS notifications (
 --   ALTER TABLE users ADD COLUMN email VARCHAR(255) NULL AFTER full_name;
 --   ALTER TABLE users ADD COLUMN password_hash VARCHAR(255) NOT NULL DEFAULT '' AFTER email;
 --   ALTER TABLE users ADD UNIQUE KEY uq_users_email (email);
+--   ALTER TABLE users ADD COLUMN is_suspended TINYINT(1) DEFAULT 0 NOT NULL AFTER is_admin;
 
 -- Session tokens table for user authentication
 CREATE TABLE IF NOT EXISTS sessions (

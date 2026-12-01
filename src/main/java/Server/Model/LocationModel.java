@@ -13,14 +13,32 @@ import org.springframework.web.bind.annotation.RequestParam;
 
 import jakarta.annotation.PostConstruct;
 
-
-@Repository 
+/**
+ * Repository of US city coordinates used for location lookup.
+ *
+ * <p>The bundled {@code USCities1000.txt} file is loaded once at startup and
+ * sorted by population so autocomplete suggestions are ranked by prominence.</p>
+ */
+@Repository
 public class LocationModel {
 
+    /**
+     * A bundled city with its display name, population, and coordinates.
+     *
+     * @param name display name in "city, state" form
+     * @param pop population used to rank autocomplete results
+     * @param latitude city latitude
+     * @param longitude city longitude
+     */
     record City(String name, int pop, double latitude, double longitude) {}
 
+    /** All bundled cities, ordered by descending population. */
     private static final List<City> cities = new ArrayList<>();
 
+    /**
+     * Load and sort the bundled city list when the Spring context starts.
+     * A missing or malformed resource leaves the list empty.
+     */
     @PostConstruct
     void loadCities() {
         // Load every city in USCities1000.txt (sorted by population below for autocomplete ranking)
@@ -38,11 +56,17 @@ public class LocationModel {
                 cities.add(new City(city + ", "+ state, pop, latitude, longitude));
             }
         } catch (Exception e) {
-            System.out.println("Failed to load Cities1000... " + e);
+            System.out.println("Failed to load Cities1000! " + e);
         }
         cities.sort(Comparator.comparingInt(City::pop).reversed());
     }
 
+    /**
+     * Suggest up to eight city names containing the given text.
+     *
+     * @param q case-insensitive search text from the autocomplete field
+     * @return matching city names ordered by population, or an empty list
+     */
     public static List<String> filterCities(String q) {
         return cities.stream()
             .filter(c -> c.name().toLowerCase().contains(q.toLowerCase()))
@@ -52,6 +76,13 @@ public class LocationModel {
     }
 
     // Fall back if api fails to get a loaction
+    /**
+     * Find the bundled city closest to a coordinate using the haversine formula.
+     *
+     * @param latitude latitude of the point to resolve
+     * @param longitude longitude of the point to resolve
+     * @return "city, state" label of the nearest city, or an empty string if none is loaded
+     */
     public static String nearestCity(double latitude, double longitude) {
         City closestCity = null;
         double closestDist = Double.MAX_VALUE;

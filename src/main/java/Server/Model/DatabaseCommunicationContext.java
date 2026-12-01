@@ -37,12 +37,26 @@ import IBDCServer.Server.IBDCServerV021.OffenderVehicle;
  */
 public class DatabaseCommunicationContext {
 
+    /** Host name or address of the MySQL server. */
     private final String dbHost;
+    /** Port of the MySQL server. */
     private final int dbPort;
+    /** Name of the database schema. */
     private final String dbName;
+    /** User name used to connect to MySQL. */
     private final String dbUser;
+    /** Password used to connect to MySQL. */
     private final String dbPassword;
 
+    /**
+     * Create a database context for the given MySQL connection settings.
+     *
+     * @param host database server host
+     * @param port database server port
+     * @param name schema name
+     * @param user login user
+     * @param password login password
+     */
     public DatabaseCommunicationContext(String host, int port, String name, String user, String password) {
         this.dbHost = host;
         this.dbPort = port;
@@ -53,11 +67,15 @@ public class DatabaseCommunicationContext {
 
     /**
      * Open a new database connection. Callers are responsible for closing it.
+     *
+     * @return an open JDBC connection
+     * @throws SQLException if the database cannot be reached
      */
     public Connection getConnection() throws SQLException {
         return DriverManager.getConnection(getJdbcUrl(), dbUser, dbPassword);
     }
 
+    /** Build the JDBC URL used by {@link #getConnection()}. */
     private String getJdbcUrl() {
         return "jdbc:mysql://" + dbHost + ":" + dbPort + "/" + dbName
                 + "?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true";
@@ -68,6 +86,10 @@ public class DatabaseCommunicationContext {
      * single transaction. The photos and vehicle are linked to the incident via
      * its server-assigned incident_id.
      *
+     * @param userId account that reported the incident
+     * @param incident incident details from the mobile app
+     * @param photos incident photos to store, or null
+     * @param vehicle offender vehicle details, or null
      * @return the server-assigned incident_id on success, 0 on failure.
      */
     public long storeIncident(String userId, Incident incident, List<IncidentPhoto> photos,
@@ -161,6 +183,13 @@ public class DatabaseCommunicationContext {
 
     /**
      * Store a single incident photo linked to an incident by incident_id.
+     *
+     * @param incidentId incident the photo belongs to
+     * @param imageIndex zero-based index of the photo within the event
+     * @param format image format, such as JPEG or PNG
+     * @param imageData binary image payload
+     * @param containsSensitiveData whether the photo is flagged for anonymization
+     * @return true when the photo was inserted
      */
     public boolean storeIncidentPhoto(long incidentId, int imageIndex, String format,
                                       byte[] imageData, boolean containsSensitiveData) {
@@ -184,6 +213,9 @@ public class DatabaseCommunicationContext {
 
     /**
      * Store a vehicle make in the database if it doesn't already exist.
+     *
+     * @param makeName make to store
+     * @return true when a new make was inserted
      */
     public boolean storeVehicleMake(String makeName) {
         String sql = "INSERT IGNORE INTO vehicle_makes (make_name) VALUES (?)";
@@ -199,6 +231,13 @@ public class DatabaseCommunicationContext {
         }
     }
 
+    /**
+     * Add a model under an existing make, ignoring it if the pair is already stored.
+     *
+     * @param makeName name of the parent make
+     * @param modelName model to add
+     * @return true when a new model row was inserted, false otherwise
+     */
     public boolean storeVehicleModel(String makeName, String modelName) {
         String sql = "SELECT make_id FROM vehicle_makes WHERE make_name = ?";
 
@@ -223,7 +262,12 @@ public class DatabaseCommunicationContext {
     }
 
     /**
-     * Get all incidents for a specific user.
+     * Get all incidents for a specific user, newest first.
+     *
+     * @param userId account whose incidents to load
+     * @param limit maximum number of incidents to return
+     * @param offset number of incidents to skip
+     * @return incident rows, or an empty list when the query fails
      */
     public List<Map<String, Object>> getIncidentsByUser(String userId, int limit, int offset) {
         List<Map<String, Object>> incidents = new ArrayList<>();
@@ -265,6 +309,10 @@ public class DatabaseCommunicationContext {
     /**
      * Get incidents across all users, newest first, joined with any reported
      * offender vehicle. Used by the web front end.
+     *
+     * @param limit maximum number of incidents to return
+     * @param offset number of incidents to skip
+     * @return incident rows, or an empty list when the query fails
      */
     public List<Map<String, Object>> getAllIncidents(int limit, int offset) {
         List<Map<String, Object>> incidents = new ArrayList<>();
@@ -314,6 +362,8 @@ public class DatabaseCommunicationContext {
     /**
      * Replace the additional comments of an incident.
      *
+     * @param incidentId incident to update
+     * @param additionalComments new admin-editable comments
      * @return true if the incident exists and was saved, false otherwise.
      */
     public boolean updateAdditionalComments(long incidentId, String additionalComments) {
@@ -335,6 +385,7 @@ public class DatabaseCommunicationContext {
      * Delete an incident by its server-assigned incident_id. Linked photos and
      * offender vehicle rows are removed by the foreign key cascade.
      *
+     * @param incidentId incident to delete
      * @return true if a row was deleted, false otherwise.
      */
     public boolean deleteIncident(long incidentId) {
@@ -375,6 +426,9 @@ public class DatabaseCommunicationContext {
 
     /**
      * Get all incident images for a specific incident_id.
+     *
+     * @param incidentId incident whose photos to load
+     * @return photo rows ordered by image index, or an empty list on failure
      */
     public List<Map<String, Object>> getIncidentPhotos(long incidentId) {
         List<Map<String, Object>> photos = new ArrayList<>();
@@ -404,9 +458,15 @@ public class DatabaseCommunicationContext {
         return photos;
     }
 
+    /**
+     * Outcome of an account-creation attempt.
+     */
     public enum CreateUserResult {
+        /** The account was inserted successfully. */
         CREATED,
+        /** The username or email is already registered. */
         DUPLICATE,
+        /** The insert failed for another reason, such as an unavailable database. */
         ERROR
     }
 
@@ -414,6 +474,7 @@ public class DatabaseCommunicationContext {
      * Look up an account by username or email. Used by the login flow so a
      * user can sign in with either one.
      *
+     * @param usernameOrEmail username or email to look up
      * @return the user row, or null when no account matches or the database
      *         cannot be reached.
      */
@@ -452,12 +513,30 @@ public class DatabaseCommunicationContext {
     /**
      * Insert a new account. The username and email columns are unique, so a
      * duplicate registration is reported instead of creating a second row.
+     *
+     * @param userId stable identifier for the new account
+     * @param username username chosen at sign-up
+     * @param email email address of the new account
+     * @param passwordHash already-hashed password
+     * @param isAdmin whether the account has administrator privileges
+     * @return the creation outcome, including duplicates and errors
      */
     public CreateUserResult createUser(String userId, String username, String email,
                                        String passwordHash, boolean isAdmin) {
         return createUser(userId, username, email, passwordHash, isAdmin, null);
     }
 
+    /**
+     * Insert a new account with an optional display name.
+     *
+     * @param userId stable identifier for the new account
+     * @param username username chosen at sign-up
+     * @param email email address of the new account
+     * @param passwordHash already-hashed password
+     * @param isAdmin whether the account has administrator privileges
+     * @param fullName display name to save, or null
+     * @return the creation outcome, including duplicates and errors
+     */
     public CreateUserResult createUser(String userId, String username, String email,
                                        String passwordHash, boolean isAdmin, String fullName) {
         String sql = "INSERT INTO users (user_id, username_or_email, full_name, email, password_hash, is_admin) "
@@ -482,6 +561,11 @@ public class DatabaseCommunicationContext {
         }
     }
 
+    /**
+     * List all known vehicle makes in alphabetical order.
+     *
+     * @return make names, or an empty list when the query fails
+     */
     public List<String> getAllVehicleMakes() {
         List<String> makes = new ArrayList<>();
         String sql = "SELECT make_name FROM vehicle_makes ORDER BY make_name";
@@ -500,6 +584,12 @@ public class DatabaseCommunicationContext {
         return makes;
     }
 
+    /**
+     * List the models of one make in alphabetical order.
+     *
+     * @param makeName name of the parent make
+     * @return model names, or an empty list when the make is unknown or the query fails
+     */
     public List<String> getAllVehicleModels(String makeName) {
         List<String> models = new ArrayList<>();
         String sql = "SELECT vm.model_name FROM vehicle_models vm "
@@ -523,10 +613,19 @@ public class DatabaseCommunicationContext {
     }
 
     // Shared client so each incident insert doesn't build a new connection pool
+    /** Shared HTTP client used for reverse-geocoding requests. */
     private static final HttpClient GEOCODER_CLIENT = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(3))
         .build();
 
+    /**
+     * Resolve coordinates to a "city, state" label using the US Census geocoder.
+     * Falls back to the nearest bundled city when the service is unavailable.
+     *
+     * @param latitude location latitude
+     * @param longitude location longitude
+     * @return formatted city and state, or an empty string if no city is known
+     */
     public static String getCityState(double latitude, double longitude) {
         try {
             HttpRequest request = HttpRequest.newBuilder()
@@ -567,6 +666,12 @@ public class DatabaseCommunicationContext {
 
 
 
+    /**
+     * Check whether an offender vehicle has any data worth persisting.
+     *
+     * @param vehicle vehicle reported with an incident
+     * @return true if at least one vehicle field is non-empty
+     */
     private static boolean hasVehicleData(OffenderVehicle vehicle) {
         return !vehicle.getLicensePlate().isEmpty()
                 || !vehicle.getStateOrRegion().isEmpty()
@@ -575,6 +680,7 @@ public class DatabaseCommunicationContext {
                 || !vehicle.getVehicleColor().isEmpty();
     }
 
+    /** Roll back a transaction, suppressing any error from the rollback itself. */
     private static void rollbackQuietly(Connection conn) {
         if (conn != null) {
             try {
@@ -587,12 +693,22 @@ public class DatabaseCommunicationContext {
 
     /**
      * Update the username (username_or_email) for the given user id.
-     * Returns true if a row was updated.
+     *
+     * @param userId account to update
+     * @param newUsername new username
+     * @return true if a row was updated
      */
     public boolean updateUsername(String userId, String newUsername) {
         return updateUserUsername(userId, newUsername);
     }
 
+    /**
+     * Set the username_or_email column for one account.
+     *
+     * @param userId account to update
+     * @param newUsername new username
+     * @return true when a row was updated
+     */
     public boolean updateUserUsername(String userId, String newUsername) {
         String sql = "UPDATE users SET username_or_email = ? WHERE user_id = ?";
         try (Connection conn = getConnection();
@@ -606,34 +722,79 @@ public class DatabaseCommunicationContext {
         }
     }
 
+    /**
+     * Alias for {@link #updateUserUsername(String, String)}.
+     *
+     * @param userId account to update
+     * @param newUsername new username
+     * @return true when a row was updated
+     */
     public boolean setUsername(String userId, String newUsername) {
         return updateUserUsername(userId, newUsername);
     }
 
+    /**
+     * Alias for {@link #updateUserUsername(String, String)}.
+     *
+     * @param userId account to update
+     * @param newUsername new username
+     * @return true when a row was updated
+     */
     public boolean renameUser(String userId, String newUsername) {
         return updateUserUsername(userId, newUsername);
     }
 
+    /**
+     * Alias for {@link #updateUserUsername(String, String)}.
+     *
+     * @param userId account to update
+     * @param newUsername new username
+     * @return true when a row was updated
+     */
     public boolean updateAccountUsername(String userId, String newUsername) {
         return updateUserUsername(userId, newUsername);
     }
 
+    /**
+     * Alias for {@link #updateUserUsername(String, String)}.
+     *
+     * @param userId account to update
+     * @param newUsername new username
+     * @return true when a row was updated
+     */
     public boolean updateUserName(String userId, String newUsername) {
         return updateUserUsername(userId, newUsername);
     }
 
+    /**
+     * Alias for {@link #updateUserUsername(String, String)}.
+     *
+     * @param userId account to update
+     * @param newUsername new username
+     * @return true when a row was updated
+     */
     public boolean updateUser(String userId, String newUsername) {
         return updateUserUsername(userId, newUsername);
     }
 
     /**
      * Update the display name (full_name) for the given user id.
-     * Returns true if a row was updated.
+     *
+     * @param userId account to update
+     * @param newFullName new display name
+     * @return true if a row was updated
      */
     public boolean updateFullName(String userId, String newFullName) {
         return updateUserFullName(userId, newFullName);
     }
 
+    /**
+     * Set the display name (full_name) for one account.
+     *
+     * @param userId account to update
+     * @param newFullName new display name
+     * @return true when a row was updated
+     */
     public boolean updateUserFullName(String userId, String newFullName) {
         String sql = "UPDATE users SET full_name = ? WHERE user_id = ?";
         try (Connection conn = getConnection();
@@ -647,26 +808,58 @@ public class DatabaseCommunicationContext {
         }
     }
 
+    /**
+     * Alias for {@link #updateUserFullName(String, String)}.
+     *
+     * @param userId account to update
+     * @param newFullName new display name
+     * @return true when a row was updated
+     */
     public boolean setFullName(String userId, String newFullName) {
         return updateUserFullName(userId, newFullName);
     }
 
+    /**
+     * Alias for {@link #updateUserFullName(String, String)}.
+     *
+     * @param userId account to update
+     * @param newFullName new display name
+     * @return true when a row was updated
+     */
     public boolean updateAccountFullName(String userId, String newFullName) {
         return updateUserFullName(userId, newFullName);
     }
 
+    /**
+     * Alias for {@link #updateUserFullName(String, String)}.
+     *
+     * @param userId account to update
+     * @param newFullName new display name
+     * @return true when a row was updated
+     */
     public boolean changeFullName(String userId, String newFullName) {
         return updateUserFullName(userId, newFullName);
     }
 
     /**
      * Update the password hash for the given user id.
-     * Returns true if a row was updated.
+     *
+     * @param userId account to update
+     * @param passwordHash new hashed password
+     * @return true if a row was updated
      */
     public boolean updatePassword(String userId, String passwordHash) {
         return updatePasswordHash(userId, passwordHash);
     }
 
+    /**
+     * Replace the stored password hash for one account.
+     * Callers must hash the new password first; this method does not check the current password.
+     *
+     * @param userId account to update
+     * @param passwordHash new hashed password
+     * @return true when a row was updated
+     */
     public boolean updatePasswordHash(String userId, String passwordHash) {
         String sql = "UPDATE users SET password_hash = ? WHERE user_id = ?";
         try (Connection conn = getConnection();
@@ -680,24 +873,57 @@ public class DatabaseCommunicationContext {
         }
     }
 
+    /**
+     * Alias for {@link #updatePasswordHash(String, String)}.
+     *
+     * @param userId account to update
+     * @param passwordHash new hashed password
+     * @return true when a row was updated
+     */
     public boolean setPassword(String userId, String passwordHash) {
         return updatePasswordHash(userId, passwordHash);
     }
 
+    /**
+     * Alias for {@link #updatePasswordHash(String, String)}.
+     *
+     * @param userId account to update
+     * @param passwordHash new hashed password
+     * @return true when a row was updated
+     */
     public boolean updateAccountPassword(String userId, String passwordHash) {
         return updatePasswordHash(userId, passwordHash);
     }
 
+    /**
+     * Alias for {@link #updatePasswordHash(String, String)}.
+     *
+     * @param userId account to update
+     * @param passwordHash new hashed password
+     * @return true when a row was updated
+     */
     public boolean changePassword(String userId, String passwordHash) {
         return updatePasswordHash(userId, passwordHash);
     }
 
+    /**
+     * Alias for {@link #updatePasswordHash(String, String)}.
+     *
+     * @param userId account to update
+     * @param passwordHash new hashed password
+     * @return true when a row was updated
+     */
     public boolean updateUserPassword(String userId, String passwordHash) {
         return updatePasswordHash(userId, passwordHash);
     }
 
     /**
      * Create a notification for an account.
+     *
+     * @param userId account to notify
+     * @param message notification text
+     * @param type notification category, defaulting to "info"
+     * @return true when the notification was inserted
      */
     public boolean createNotification(String userId, String message, String type) {
         String sql = "INSERT INTO notifications (user_id, message, type, is_viewed) VALUES (?, ?, ?, 0)";
@@ -713,10 +939,24 @@ public class DatabaseCommunicationContext {
         }
     }
 
+    /**
+     * Add an informational notification for an account.
+     *
+     * @param userId account to notify
+     * @param message notification text
+     * @return true when the notification was inserted
+     */
     public boolean addNotification(String userId, String message) {
         return createNotification(userId, message, "info");
     }
 
+    /**
+     * Get one account's notifications, newest first. Each row also exposes
+     * {@code viewed} and {@code seen} flags for the settings page.
+     *
+     * @param userId account whose notifications to load
+     * @return notification rows, or an empty list when the query fails
+     */
     public List<Map<String, Object>> getNotificationsByUser(String userId) {
         List<Map<String, Object>> notifications = new ArrayList<>();
         String sql = "SELECT notification_id, message, type, is_viewed, created_at "
@@ -743,10 +983,22 @@ public class DatabaseCommunicationContext {
         return notifications;
     }
 
+    /**
+     * Alias for {@link #getNotificationsByUser(String)}.
+     *
+     * @param userId account whose notifications to load
+     * @return notification rows, or an empty list when the query fails
+     */
     public List<Map<String, Object>> getNotifications(String userId) {
         return getNotificationsByUser(userId);
     }
 
+    /**
+     * Mark a single notification as viewed.
+     *
+     * @param notificationId notification to update
+     * @return true when a row was updated
+     */
     public boolean markNotificationViewed(long notificationId) {
         String sql = "UPDATE notifications SET is_viewed = 1 WHERE notification_id = ?";
         try (Connection conn = getConnection();
@@ -759,10 +1011,22 @@ public class DatabaseCommunicationContext {
         }
     }
 
+    /**
+     * Alias for {@link #markNotificationViewed(long)}.
+     *
+     * @param notificationId notification to update
+     * @return true when a row was updated
+     */
     public boolean markNotificationSeen(long notificationId) {
         return markNotificationViewed(notificationId);
     }
 
+    /**
+     * Mark every notification for an account as viewed.
+     *
+     * @param userId account whose notifications to update
+     * @return true unless the query failed
+     */
     public boolean markAllNotificationsViewed(String userId) {
         String sql = "UPDATE notifications SET is_viewed = 1 WHERE user_id = ?";
         try (Connection conn = getConnection();
@@ -776,10 +1040,22 @@ public class DatabaseCommunicationContext {
         }
     }
 
+    /**
+     * Alias for {@link #markAllNotificationsViewed(String)}.
+     *
+     * @param userId account whose notifications to update
+     * @return true unless the query failed
+     */
     public boolean markAllNotificationsSeen(String userId) {
         return markAllNotificationsViewed(userId);
     }
 
+    /**
+     * Delete a notification by its id.
+     *
+     * @param notificationId notification to delete
+     * @return true when a row was deleted
+     */
     public boolean deleteNotification(long notificationId) {
         String sql = "DELETE FROM notifications WHERE notification_id = ?";
         try (Connection conn = getConnection();
@@ -792,6 +1068,13 @@ public class DatabaseCommunicationContext {
         }
     }
 
+    /**
+     * Delete a notification only if it belongs to the given account.
+     *
+     * @param userId expected owner of the notification
+     * @param notificationId notification to delete
+     * @return true when a row was deleted
+     */
     public boolean deleteNotification(String userId, long notificationId) {
         String sql = "DELETE FROM notifications WHERE notification_id = ? AND user_id = ?";
         try (Connection conn = getConnection();
@@ -805,14 +1088,33 @@ public class DatabaseCommunicationContext {
         }
     }
 
+    /**
+     * Alias for {@link #deleteNotification(long)}.
+     *
+     * @param notificationId notification to delete
+     * @return true when a row was deleted
+     */
     public boolean removeNotification(long notificationId) {
         return deleteNotification(notificationId);
     }
 
+    /**
+     * Alias for {@link #deleteNotification(String, long)}.
+     *
+     * @param userId expected owner of the notification
+     * @param notificationId notification to delete
+     * @return true when a row was deleted
+     */
     public boolean removeNotification(String userId, long notificationId) {
         return deleteNotification(userId, notificationId);
     }
 
+    /**
+     * Check whether an account has any notification that is not viewed.
+     *
+     * @param userId account to check
+     * @return true if at least one unread notification exists
+     */
     public boolean hasUnreadNotifications(String userId) {
         String sql = "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_viewed = 0";
         try (Connection conn = getConnection();
@@ -829,10 +1131,22 @@ public class DatabaseCommunicationContext {
         return false;
     }
 
+    /**
+     * Alias for {@link #hasUnreadNotifications(String)}.
+     *
+     * @param userId account to check
+     * @return true if at least one unread notification exists
+     */
     public boolean hasUnseenNotifications(String userId) {
         return hasUnreadNotifications(userId);
     }
 
+    /**
+     * Read the notification-dot preference for an account.
+     *
+     * @param userId account to check
+     * @return the saved preference, or true when it cannot be read
+     */
     public boolean isNotificationDotEnabled(String userId) {
         String sql = "SELECT notification_dot_enabled FROM users WHERE user_id = ? LIMIT 1";
         try (Connection conn = getConnection();
@@ -849,6 +1163,13 @@ public class DatabaseCommunicationContext {
         return true;
     }
 
+    /**
+     * Enable or disable the unread notification dot for an account.
+     *
+     * @param userId account to update
+     * @param enabled whether the dot should be shown
+     * @return true when a row was updated
+     */
     public boolean updateNotificationDotEnabled(String userId, boolean enabled) {
         String sql = "UPDATE users SET notification_dot_enabled = ? WHERE user_id = ?";
         try (Connection conn = getConnection();
@@ -862,10 +1183,22 @@ public class DatabaseCommunicationContext {
         }
     }
 
+    /**
+     * Alias for {@link #updateNotificationDotEnabled(String, boolean)}.
+     *
+     * @param userId account to update
+     * @param enabled whether the dot should be shown
+     * @return true when a row was updated
+     */
     public boolean setNotificationDotEnabled(String userId, boolean enabled) {
         return updateNotificationDotEnabled(userId, enabled);
     }
 
+    /**
+     * List the user ids of all admin accounts.
+     *
+     * @return admin ids, or an empty list when the query fails
+     */
     public List<String> getAdminUserIds() {
         List<String> ids = new ArrayList<>();
         String sql = "SELECT user_id FROM users WHERE is_admin = 1";
@@ -881,10 +1214,16 @@ public class DatabaseCommunicationContext {
         return ids;
     }
 
+    /**
+     * Alias for {@link #getAdminUserIds()}.
+     *
+     * @return admin ids, or an empty list when the query fails
+     */
     public List<String> getAdmins() {
         return getAdminUserIds();
     }
 
+    /** Close a database connection, suppressing any SQL error. */
     private static void closeQuietly(Connection conn) {
         if (conn != null) {
             try {

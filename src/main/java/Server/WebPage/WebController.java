@@ -6,7 +6,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
@@ -58,6 +58,11 @@ public class WebController {
 
     @Value("${map.zoom:12}")
     private double mapZoom;
+
+    // Local time zone of the service area: incident times are converted to it, and "today",
+    // "this week" etc. follow its calendar. Sample incident times are already written in it.
+    @Value("${app.time-zone:America/Phoenix}")
+    private ZoneId timeZone = ZoneId.of("America/Phoenix");
 
     private static final DateTimeFormatter DISPLAY_TIME = DateTimeFormatter.ofPattern("MM/dd/yyyy h:mm a");
     private static final DateTimeFormatter TIME_INPUT = DateTimeFormatter.ofPattern("HH:mm");
@@ -231,7 +236,7 @@ public class WebController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
     }
 
-    private static Incident toIncident(Map<String, Object> row) {
+    private Incident toIncident(Map<String, Object> row) {
         long incidentId = ((Number) row.get("incident_id")).longValue();
         long timestampMs = ((Number) row.get("timestamp_ms")).longValue();
         return new Incident(
@@ -249,7 +254,7 @@ public class WebController {
                 text(row.get("vehicle_model")),
                 text(row.get("vehicle_color")),
                 0,
-                LocalDateTime.ofInstant(Instant.ofEpochMilli(timestampMs), ZoneOffset.UTC),
+                LocalDateTime.ofInstant(Instant.ofEpochMilli(timestampMs), timeZone),
                 Boolean.TRUE.equals(row.get("is_anonymized")),
                 text(row.get("additional_comments")));
     }
@@ -283,15 +288,15 @@ public class WebController {
         List<Incident> incidents = visibleTo(db, session, newestFirst(loadIncidentData().incidents()));
         model.addAttribute("incidents", incidents);
 
-        // Incident % change for each period compared to the one before it
-        // Database incidents are stored in UTC, so periods are measured in UTC too
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        // Incident % change for each period so far compared to the whole period before it.
+        // Periods follow the local calendar, so "today" turns over at local midnight.
+        // The current period stops at now, so incidents dated in the future are not counted.
+        LocalDateTime now = LocalDateTime.now(timeZone);
         List<Map<String, Object>> incidentTrends = new ArrayList<>();
         for (Period p : Period.values()) {
             LocalDateTime currentStart = p.start(now);
             LocalDateTime previousStart = p.shift(currentStart, -1);
-            LocalDateTime nextStart = p.shift(currentStart, 1);
-            long currentCount = countBetween(incidents, currentStart, nextStart);
+            long currentCount = countBetween(incidents, currentStart, now);
             long previousCount = countBetween(incidents, previousStart, currentStart);
             incidentTrends.add(trend(p.label, currentCount, previousCount, p.unit));
         }
@@ -701,7 +706,7 @@ public class WebController {
         LocalDate rangeStop = (LocalDate) httpSession.getAttribute("rangeStop");
         if (!rangeAllTime && (rangeStart == null || rangeStop == null)) {
             // Current month so far, matching the calendar's default
-            rangeStop = LocalDate.now();
+            rangeStop = LocalDate.now(timeZone);
             rangeStart = rangeStop.withDayOfMonth(1);
         }
         // stop is inclusive, so include everything up to the start of the following day
@@ -806,7 +811,7 @@ public class WebController {
             LocalDate rangeStop = (LocalDate) httpSession.getAttribute("rangeStop");
             if (!rangeAllTime && (rangeStart == null || rangeStop == null)) {
                 // Current month so far, matching the calendar's default
-                rangeStop = LocalDate.now();
+                rangeStop = LocalDate.now(timeZone);
                 rangeStart = rangeStop.withDayOfMonth(1);
             }
             // stop is inclusive, so include everything up to the start of the following day

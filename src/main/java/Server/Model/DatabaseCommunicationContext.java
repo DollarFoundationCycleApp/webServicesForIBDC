@@ -12,7 +12,6 @@ import java.sql.SQLIntegrityConstraintViolationException;
 import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -259,6 +258,15 @@ public class DatabaseCommunicationContext {
         return false;
     }
 
+    /**
+     * Persist a new login session for an active, non-suspended account.
+     * Only the SHA-256 hash of the raw token is stored.
+     *
+     * @param sessionId raw session token issued to the client
+     * @param userId account the session belongs to
+     * @param expiresAt instant after which the session is no longer valid
+     * @return true when the session row was inserted, false otherwise
+     */
     public boolean storeSession(String sessionId, String userId, Instant expiresAt) {
         String sql = "INSERT INTO sessions (user_id, auth_token_hash, expires_at) " +
             "SELECT user_id, ?, ? FROM users WHERE user_id = ? AND is_suspended = 0";
@@ -399,9 +407,12 @@ public class DatabaseCommunicationContext {
 
     /**
      * Delete an incident by its server-assigned incident_id. Linked photos and
-     * offender vehicle rows are removed by the foreign key cascade.
+     * offender vehicle rows are removed by the foreign key cascade. The acting
+     * user is published as {@code @actor_user_id} for the duration of the delete
+     * so database triggers can record who performed it, then cleared.
      *
      * @param incidentId incident to delete
+     * @param userID id of the account performing the deletion
      * @return true if a row was deleted, false otherwise.
      */
     public boolean deleteIncident(long incidentId, String userID) {
@@ -849,7 +860,12 @@ public class DatabaseCommunicationContext {
         return updateUserUsername(userId, newUsername);
     }
 
-    /** The display name (full_name) for the given user id, or "" when none is set. */
+    /**
+     * Read the display name (full_name) of an account.
+     *
+     * @param userId account to look up
+     * @return the display name, or an empty string when none is set
+     */
     public String getFullName(String userId) {
         String sql = "SELECT full_name FROM users WHERE user_id = ? LIMIT 1";
         try (Connection conn = getConnection();

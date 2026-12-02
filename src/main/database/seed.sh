@@ -1,3 +1,11 @@
+# Create the single Superadmin account on first database start.
+# Run by the MySQL container as /docker-entrypoint-initdb.d/02-seed.sh (see docker-compose.yml).
+#
+# Env: SUPERADMIN_PASSWORD (required), SUPERADMIN_USERNAME (default: superadmin),
+#      SUPERADMIN_EMAIL (default: superadmin@example.com), MYSQL_ROOT_PASSWORD (required).
+# Does nothing if a Superadmin already exists. The password is stored as a
+# SHA-256 hex hash, matching AuthenticationController.
+
 set -euo pipefail
 
 : "${SUPERADMIN_PASSWORD:?SUPERADMIN_PASSWORD must be set}"

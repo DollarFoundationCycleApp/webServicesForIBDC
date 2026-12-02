@@ -136,7 +136,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 -- Logs changes made to user accounts
 CREATE TABLE IF NOT EXISTS log_user_changes (
     log_id BIGINT AUTO_iNCREMENT PRIMARY KEY,
-    target_user_id VARCHAR(255) NULL,               -- User the change is made from
+    target_user_id VARCHAR(255) NULL,               -- User the change is made to
     actor_user_id VARCHAR(255) NULL,                -- User that made the change
     action VARCHAR(50) NOT NULL,                    -- The action performed
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

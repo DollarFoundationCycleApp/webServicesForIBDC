@@ -43,11 +43,6 @@ public class AuthenticationController {
     /** How long activity entries are kept for dashboard counts. */
     private static final Duration ACTIVITY_RETENTION = Duration.ofHours(48);
 
-    /** Username of the built-in demo account. */
-    private static final String MOCK_USER = "admin";
-    /** Precomputed hash of the demo account password. */
-    private static final String MOCK_PASSWORD_HASH = hashPassword("password");
-
     /** How long a newly created session stays valid. */
     public static final Duration SESSION_LIFETIME = Duration.ofHours(8);
     /** Shortest password accepted when a new account is created. */
@@ -138,10 +133,6 @@ public class AuthenticationController {
                 return createSession(db, userId);
             }
         }
-
-        if (MOCK_USER.equals(identifier) && MOCK_PASSWORD_HASH.equals(hashPassword(password))) {
-            return createSession(db, MOCK_USER);
-        }
         return null;
     }
 
@@ -189,10 +180,6 @@ public class AuthenticationController {
                 }
                 return createSession(db, userId);
             }
-        }
-
-        if (MOCK_USER.equals(identifier) && MOCK_PASSWORD_HASH.equals(normalizedHash)) {
-            return createSession(db, MOCK_USER);
         }
         return null;
     }

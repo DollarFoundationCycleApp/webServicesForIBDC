@@ -145,6 +145,25 @@
                 </div>
             </div>
 
+            <!-- Result of a role change: the server redirects back with ?result=... (same pattern as Settings) -->
+            <th:block th:if="${param.result != null}" th:with="outcome=${param.result[0]}">
+                <p class="am-notice" role="status" th:if="${outcome == 'role-updated'}">
+                    Role updated. The user has been signed out and will get the new role at their next sign-in.
+                </p>
+                <p class="am-notice am-notice-error" role="alert" th:if="${outcome == 'role-self'}">
+                    You cannot change your own role.
+                </p>
+                <p class="am-notice am-notice-error" role="alert" th:if="${outcome == 'role-refused'}">
+                    That account's role cannot be changed.
+                </p>
+                <p class="am-notice am-notice-error" role="alert" th:if="${outcome == 'role-invalid'}">
+                    Choose User or Admin.
+                </p>
+                <p class="am-notice am-notice-error" role="alert" th:if="${outcome == 'role-error'}">
+                    The role could not be changed. Please try again.
+                </p>
+            </th:block>
+
             <div class="am-state am-state-error" role="alert" th:if="${loadError}">
                 Users could not be loaded.
                 <a class="am-link" th:href="@{${pageUrls.get(currentPage)}}">Try again</a>
@@ -206,7 +225,15 @@
                                 <div class="am-row-menu" popover
                                      th:id="${'account-menu-' + row.index}"
                                      th:style="${'position-anchor: --account-menu-' + row.index}">
-                                    <button type="button" class="am-row-menu-item" aria-disabled="true">
+                                    <!-- Enabled rows open the Change role dialog; the Super Admin and your own row stay disabled -->
+                                    <button type="button" class="am-row-menu-item am-change-role"
+                                            th:with="allowed=${changeRoleAllowed.contains(account.userId())}"
+                                            th:attr="aria-disabled=${!allowed},
+                                                     data-action=@{/accounts/{id}/role(id=${account.userId()})},
+                                                     data-user-name=${account.displayName()},
+                                                     data-current-role=${account.admin()} ? 'admin' : 'user',
+                                                     title=${account.superadmin()} ? 'The Super Admin role cannot be changed'
+                                                           : (${account.userId() == currentUserId} ? 'You cannot change your own role' : null)">
                                         <img class="icon" th:src="@{/icons/key.svg}" alt="">
                                         <span>Change role</span>
                                     </button>
@@ -247,9 +274,38 @@
                 </nav>
             </div>
         </section>
+
+        <!-- One dialog serves every row: account-management.js fills in the form action and its label -->
+        <dialog id="change-role-dialog" class="am-dialog" aria-label="Change role">
+            <form method="post">
+                <fieldset class="am-role-options">
+                    <legend class="am-visually-hidden">Role</legend>
+                    <label class="am-role-option">
+                        <input type="radio" name="newRole" value="user">
+                        <span>User</span>
+                    </label>
+                    <label class="am-role-option">
+                        <input type="radio" name="newRole" value="admin">
+                        <span>Admin</span>
+                    </label>
+                </fieldset>
+
+                <!-- Return to the same list page, search and filters afterwards -->
+                <input type="hidden" name="page" th:value="${currentPage}">
+                <input type="hidden" name="q" th:if="${!q.isEmpty()}" th:value="${q}">
+                <input type="hidden" name="role" th:if="${!role.isEmpty()}" th:value="${role}">
+                <input type="hidden" name="status" th:if="${!status.isEmpty()}" th:value="${status}">
+
+                <div class="am-dialog-actions">
+                    <button type="button" class="am-button am-dialog-cancel">Cancel</button>
+                    <button type="submit" class="am-button am-button-primary" disabled>Save role</button>
+                </div>
+            </form>
+        </dialog>
     </main>
 </div>
 
 <script type="text/javascript" th:src="@{/js/logout.js}"></script>
+<script type="text/javascript" th:src="@{/js/account-management.js}"></script>
 </body>
 </html>

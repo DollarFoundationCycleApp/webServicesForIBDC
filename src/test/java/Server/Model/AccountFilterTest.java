@@ -55,6 +55,13 @@ public class AccountFilterTest {
                 DatabaseCommunicationContext.accountFilter(null, "owner", "deleted").where());
     }
 
+    /** The role change's safeguards live in the UPDATE itself, so check and change are one statement. */
+    @Test
+    public void roleUpdateNeverMatchesTheSuperAdminOrTheActingAdmin() {
+        assertEquals("UPDATE users SET is_admin = ? WHERE user_id = ? AND user_id <> ? AND is_superadmin IS NULL",
+                DatabaseCommunicationContext.UPDATE_ROLE_SQL);
+    }
+
     @Test
     public void searchAndFiltersCombine() {
         DatabaseCommunicationContext.AccountFilter filter =

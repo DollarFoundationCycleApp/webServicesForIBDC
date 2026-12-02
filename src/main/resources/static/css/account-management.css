@@ -203,6 +203,14 @@
     height: 18px;
 }
 
+.account-management .am-row-menu-item:not([aria-disabled="true"]) {
+    cursor: pointer;
+}
+
+.account-management .am-row-menu-item:not([aria-disabled="true"]):hover {
+    background-color: #fff4ea;
+}
+
 /* Actions are shown but not implemented yet */
 .account-management .am-row-menu-item[aria-disabled="true"] {
     color: #999999;
@@ -211,6 +219,110 @@
 
 .account-management .am-row-menu-item[aria-disabled="true"] .icon {
     opacity: 0.45;
+}
+
+/* Result of an action, shown at the top of the card */
+.account-management .am-notice {
+    margin: 0 16px 12px;
+    padding: 10px 12px;
+    border: 1px solid #c5e4cb;
+    border-left: 3px solid #2e8b3d;
+    border-radius: 4px;
+    background-color: #e8f5ea;
+    color: #1e6b2d;
+    font-size: 0.85rem;
+}
+
+.account-management .am-notice-error {
+    border-color: #f0c4c4;
+    border-left-color: #cc3333;
+    background-color: #fdecec;
+    color: #9b2222;
+}
+
+/* Change role dialog */
+.account-management .am-dialog {
+    width: 380px;
+    max-width: calc(100vw - 32px);
+    margin: auto;
+    padding: 20px;
+    border: 1px solid #d8d8d8;
+    border-radius: 4px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    color: #171717;
+}
+
+.account-management .am-dialog::backdrop {
+    background-color: rgba(0, 0, 0, 0.3);
+}
+
+.account-management .am-role-options {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+    border: none;
+}
+
+.account-management .am-role-option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid #e2e2e2;
+    border-radius: 4px;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.account-management .am-role-option:has(input:checked) {
+    border-color: #ff6600;
+    background-color: #fff4ea;
+}
+
+.account-management .am-role-option input {
+    margin: 0;
+    accent-color: #ff6600;
+}
+
+.account-management .am-dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.account-management .am-button {
+    height: 36px;
+    padding: 6px 14px;
+    border: 1px solid #d8d8d8;
+    border-radius: 4px;
+    background-color: #ffffff;
+    color: #333333;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.account-management .am-button:hover {
+    border-color: #ff6600;
+}
+
+/* Darker than the brand orange so the white text stays readable */
+.account-management .am-button-primary {
+    border-color: #b84a00;
+    background-color: #b84a00;
+    color: #ffffff;
+    font-weight: bold;
+}
+
+.account-management .am-button-primary:hover {
+    border-color: #993d00;
+    background-color: #993d00;
+}
+
+.account-management .am-button-primary:disabled {
+    border-color: #cccccc;
+    background-color: #cccccc;
+    cursor: not-allowed;
 }
 
 /* Text for screen readers only (the Actions column heading) */

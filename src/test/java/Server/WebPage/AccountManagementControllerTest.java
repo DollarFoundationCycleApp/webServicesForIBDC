@@ -1,6 +1,7 @@
 package Server.WebPage;
 
 import Server.Model.DatabaseCommunicationContext;
+import Server.Model.DatabaseCommunicationContext.RoleChangeResult;
 import Server.Model.UserAccount;
 import org.junit.jupiter.api.Test;
 import org.springframework.ui.ExtendedModelMap;
@@ -11,6 +12,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -27,6 +29,11 @@ public class AccountManagementControllerTest {
         String lastQuery;
         String lastRole;
         String lastStatus;
+        int roleChangeCalls;
+        String lastActor;
+        String lastTarget;
+        Boolean lastAdmin;
+        boolean failRoleChange;
 
         FakeDatabase() {
             super("", 0, "", "", "");
@@ -131,6 +138,26 @@ public class AccountManagementControllerTest {
                 return List.of();
             }
             return matches.subList(offset, end);
+        }
+
+        /** Same safeguards as UPDATE_ROLE_SQL: never the Superadmin, never the acting admin. */
+        @Override
+        public RoleChangeResult updateUserRole(String actorUserId, String targetUserId, boolean admin) {
+            roleChangeCalls++;
+            lastActor = actorUserId;
+            lastTarget = targetUserId;
+            lastAdmin = admin;
+            if (failRoleChange) {
+                return RoleChangeResult.ERROR;
+            }
+            for (Map<String, Object> account : accounts) {
+                boolean superadmin = Boolean.TRUE.equals(account.get("is_superadmin"));
+                if (targetUserId.equals(account.get("user_id")) && !targetUserId.equals(actorUserId) && !superadmin) {
+                    account.put("is_admin", admin);
+                    return RoleChangeResult.CHANGED;
+                }
+            }
+            return RoleChangeResult.REFUSED;
         }
 
         @Override
@@ -387,6 +414,108 @@ public class AccountManagementControllerTest {
 
         assertEquals(Boolean.TRUE, model.getAttribute("loadError"));
         assertEquals(-1, db.lastLimit);
+    }
+
+    /** A Super Admin, a regular admin, a rider, and the signed-in admin "me". */
+    private static FakeDatabase roleAccounts() {
+        FakeDatabase db = new FakeDatabase();
+        db.signIn("me", "me", true);
+        db.signIn("rider-session", "rider", false);
+        db.accounts.add(FakeDatabase.row("super", "superadmin", null, "s@example.com", true, true, false, null));
+        db.accounts.add(FakeDatabase.row("admin2", "otheradmin", null, "o@example.com", true, false, false, null));
+        db.accounts.add(FakeDatabase.row("rider", "rider", null, "r@example.com", false, false, false, null));
+        db.accounts.add(FakeDatabase.row("me", "me", null, "me@example.com", true, false, false, null));
+        return db;
+    }
+
+    @Test
+    public void adminCanPromoteAndDemoteOtherAccounts() {
+        FakeDatabase db = roleAccounts();
+        AccountManagementController controller = new AccountManagementController(db);
+
+        assertEquals("redirect:/accounts?page=1&result=role-updated",
+                controller.changeRole("me", "rider", "admin", 1, null, null, null));
+        assertEquals("me", db.lastActor);
+        assertEquals("rider", db.lastTarget);
+        assertEquals(Boolean.TRUE, db.lastAdmin);
+
+        assertEquals("redirect:/accounts?page=1&result=role-updated",
+                controller.changeRole("me", "admin2", "user", 1, null, null, null));
+        assertEquals(Boolean.FALSE, db.lastAdmin);
+    }
+
+    @Test
+    public void superAdminRoleIsNeverChanged() {
+        FakeDatabase db = roleAccounts();
+
+        String result = new AccountManagementController(db).changeRole("me", "super", "user", 1, null, null, null);
+
+        assertEquals("redirect:/accounts?page=1&result=role-refused", result);
+        assertEquals(Boolean.TRUE, db.accounts.get(0).get("is_admin"));
+    }
+
+    @Test
+    public void adminCannotChangeTheirOwnRole() {
+        FakeDatabase db = roleAccounts();
+
+        String result = new AccountManagementController(db).changeRole("me", "me", "user", 1, null, null, null);
+
+        assertEquals("redirect:/accounts?page=1&result=role-self", result);
+        assertEquals(0, db.roleChangeCalls);
+    }
+
+    @Test
+    public void onlyUserAndAdminCanBeAssigned() {
+        FakeDatabase db = roleAccounts();
+        AccountManagementController controller = new AccountManagementController(db);
+
+        assertEquals("redirect:/accounts?page=1&result=role-invalid",
+                controller.changeRole("me", "rider", "superadmin", 1, null, null, null));
+        assertEquals("redirect:/accounts?page=1&result=role-invalid",
+                controller.changeRole("me", "rider", null, 1, null, null, null));
+        assertEquals(0, db.roleChangeCalls);
+    }
+
+    @Test
+    public void nonAdminsCannotChangeRolesEvenByCallingTheEndpointDirectly() {
+        FakeDatabase db = roleAccounts();
+        AccountManagementController controller = new AccountManagementController(db);
+
+        assertEquals("redirect:/incident", controller.changeRole("rider-session", "rider", "admin", 1, null, null, null));
+        assertEquals("redirect:/login", controller.changeRole(null, "rider", "admin", 1, null, null, null));
+        assertEquals("redirect:/login", controller.changeRole("forged", "rider", "admin", 1, null, null, null));
+        assertEquals(0, db.roleChangeCalls);
+    }
+
+    @Test
+    public void roleChangeReturnsToTheSameSearchFiltersAndPage() {
+        FakeDatabase db = roleAccounts();
+
+        String result = new AccountManagementController(db)
+                .changeRole("me", "rider", "admin", 3, " ri ", "user", "not-a-status");
+
+        assertEquals("redirect:/accounts?page=3&q=ri&role=user&result=role-updated", result);
+    }
+
+    @Test
+    public void databaseFailureIsReported() {
+        FakeDatabase db = roleAccounts();
+        db.failRoleChange = true;
+
+        assertEquals("redirect:/accounts?page=1&result=role-error",
+                new AccountManagementController(db).changeRole("me", "rider", "admin", 1, null, null, null));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void changeRoleIsOfferedForEveryoneButTheSuperAdminAndYourself() {
+        FakeDatabase db = roleAccounts();
+        ExtendedModelMap model = new ExtendedModelMap();
+
+        new AccountManagementController(db).accounts("me", 1, null, null, null, model);
+
+        assertEquals(Set.of("admin2", "rider"), model.getAttribute("changeRoleAllowed"));
+        assertEquals("me", model.getAttribute("currentUserId"));
     }
 
     @Test

@@ -137,7 +137,9 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS log_user_changes (
     log_id BIGINT AUTO_iNCREMENT PRIMARY KEY,
     target_user_id VARCHAR(255) NULL,               -- User the change is made to
+    target_username VARCHAR(255) NULL,              -- Their username when the change was made
     actor_user_id VARCHAR(255) NULL,                -- User that made the change
+    actor_username VARCHAR(255) NULL,               -- Their username when the change was made
     action VARCHAR(50) NOT NULL,                    -- The action performed
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (target_user_id) REFERENCES users(user_id)
@@ -147,6 +149,14 @@ CREATE TABLE IF NOT EXISTS log_user_changes (
     INDEX idx_target_user_id (target_user_id),
     INDEX idx_created_at (created_at)
 );
+
+-- Upgrading an existing database: the username columns above were added so the
+-- log still names people after they rename or delete their account. If
+-- log_user_changes already exists, run these once, then re-create the
+-- log_user_changes trigger from trigger.sql (DROP TRIGGER log_user_changes; first):
+--   ALTER TABLE log_user_changes ADD COLUMN target_username VARCHAR(255) NULL AFTER target_user_id;
+--   ALTER TABLE log_user_changes ADD COLUMN actor_username VARCHAR(255) NULL AFTER actor_user_id;
+-- Rows logged before the upgrade keep NULL names; their ids still identify the accounts.
 
 -- Logs changes made to incidents
 CREATE TABLE IF NOT EXISTS log_incident_changes (

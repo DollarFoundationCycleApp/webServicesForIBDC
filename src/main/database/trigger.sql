@@ -35,21 +35,28 @@ END//
 -- the user's sessions so the new role applies at their next login.
 -- Suspended or unsuspended: logs USER SUSPENDED / USER UNSUSPENDED; suspending
 -- also deletes all of the user's sessions.
--- Actor: @actor_user_id.
+-- Actor: @actor_user_id. Both usernames are saved as they were at the time of the
+-- change, alongside the ids, so the log stays readable after renames or deletions.
 CREATE TRIGGER log_user_changes
 AFTER UPDATE ON users FOR EACH ROW
 BEGIN
+    -- NULL when no actor was set or the actor is not found. The explicit collation keeps the
+    -- session variable comparable with the column whatever the connection's collation is.
+    DECLARE actor_name VARCHAR(255) DEFAULT NULL;
+    SET actor_name = (SELECT username_or_email FROM users
+                      WHERE user_id = CONVERT(@actor_user_id USING utf8mb4) COLLATE utf8mb4_unicode_ci);
+
     IF NOT (OLD.is_admin <=> NEW.is_admin) THEN
-        INSERT INTO log_user_changes (target_user_id, actor_user_id, action)
-        VALUES (NEW.user_id, @actor_user_id, 
+        INSERT INTO log_user_changes (target_user_id, target_username, actor_user_id, actor_username, action)
+        VALUES (NEW.user_id, NEW.username_or_email, @actor_user_id, actor_name,
             IF(NEW.is_admin = 1, 'ADMIN ADDED', 'ADMIN REMOVED'));
 
         DELETE FROM sessions WHERE user_id = NEW.user_id;
     END IF;
 
     IF NOT (OLD.is_suspended <=> NEW.is_suspended) THEN
-        INSERT INTO log_user_changes (target_user_id, actor_user_id, action)
-        VALUES (NEW.user_id, @actor_user_id, 
+        INSERT INTO log_user_changes (target_user_id, target_username, actor_user_id, actor_username, action)
+        VALUES (NEW.user_id, NEW.username_or_email, @actor_user_id, actor_name,
             IF(NEW.is_suspended = 1, 'USER SUSPENDED', 'USER UNSUSPENDED'));
         
         IF (NEW.is_suspended = 1) THEN

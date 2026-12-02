@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -16,6 +17,8 @@ import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 
 import Server.Controller.AuthenticationController;
@@ -28,7 +31,8 @@ import Server.Model.UserAccount;
  *
  * <p>Kept separate from {@link WebController} so existing pages are untouched.
  * The list is sorted by name A to Z and supports search and role/status filters.
- * The per-row actions menu is shown, but its actions are not implemented yet.</p>
+ * Admins can change other accounts between User and Admin; suspending is not
+ * implemented yet.</p>
  */
 @Controller
 public class AccountManagementController {
@@ -44,6 +48,9 @@ public class AccountManagementController {
 
     /** Status filter values the page accepts; anything else means every status. */
     static final Set<String> STATUSES = Set.of("active", "suspended");
+
+    /** Roles an admin may assign with Change role. Super Admin is never assignable. */
+    static final Set<String> ASSIGNABLE_ROLES = Set.of("user", "admin");
 
     /** Local time zone used to show the date each account was created. */
     @Value("${app.time-zone:America/Phoenix}")
@@ -136,7 +143,17 @@ public class AccountManagementController {
             }
         }
 
+        // Rows whose Change role item is enabled; the rest show it disabled with the reason
+        Set<String> changeRoleAllowed = new HashSet<>();
+        for (UserAccount account : accounts) {
+            if (canChangeRole(user.userId(), account)) {
+                changeRoleAllowed.add(account.userId());
+            }
+        }
+
         model.addAttribute("accounts", accounts);
+        model.addAttribute("currentUserId", user.userId());
+        model.addAttribute("changeRoleAllowed", changeRoleAllowed);
         model.addAttribute("loadError", loadError);
         model.addAttribute("totalUsers", totalUsers);
         model.addAttribute("matchingUsers", matchingUsers);
@@ -153,6 +170,71 @@ public class AccountManagementController {
         model.addAttribute("rangeFrom", rangeFrom);
         model.addAttribute("rangeTo", rangeTo);
         return "accountManagementView";
+    }
+
+    /**
+     * Change an account's role between User and Admin, then return to the same list
+     * page with a result message. Admin-only; an admin cannot change their own role,
+     * and the Super Admin's role can never be changed (enforced in the database update).
+     *
+     * @param session session cookie of the acting admin
+     * @param userId account to change
+     * @param newRole "user" or "admin"
+     * @param page list page to return to
+     * @param q search to return to
+     * @param role role filter to return to
+     * @param status status filter to return to
+     * @return a redirect to the list, or to login / My Incidents for non-admins
+     */
+    @PostMapping("/accounts/{userId}/role")
+    public String changeRole(@CookieValue(value = "SESSION", required = false) String session,
+                             @PathVariable String userId,
+                             @RequestParam(required = false) String newRole,
+                             @RequestParam(defaultValue = "1") int page,
+                             @RequestParam(required = false) String q,
+                             @RequestParam(required = false) String role,
+                             @RequestParam(required = false) String status) {
+        AuthenticationController.Session user = AuthenticationController.getSession(db, session);
+        if (user == null) {
+            return "redirect:/login";
+        }
+        if (!user.isAdmin()) {
+            return "redirect:/incident";
+        }
+
+        String result;
+        String assignedRole = allowed(newRole, ASSIGNABLE_ROLES);
+        if (assignedRole.isEmpty()) {
+            result = "role-invalid";
+        } else if (userId.equals(user.userId())) {
+            result = "role-self";
+        } else {
+            DatabaseCommunicationContext.RoleChangeResult change =
+                    db.updateUserRole(user.userId(), userId, assignedRole.equals("admin"));
+            if (change == DatabaseCommunicationContext.RoleChangeResult.CHANGED) {
+                result = "role-updated";
+            } else if (change == DatabaseCommunicationContext.RoleChangeResult.REFUSED) {
+                result = "role-refused";
+            } else {
+                result = "role-error";
+            }
+        }
+
+        String back = accountsUrl(Math.max(page, 1), cleanQuery(q), allowed(role, ROLES), allowed(status, STATUSES));
+        return "redirect:" + back + "&result=" + result;
+    }
+
+    /**
+     * Whether Change role is offered for an account in the list: never for the
+     * Super Admin, and never for the signed-in admin's own account. The server
+     * enforces the same rules when the change is submitted.
+     *
+     * @param currentUserId id of the signed-in admin
+     * @param account account in the row
+     * @return true when the row's Change role item is enabled
+     */
+    public static boolean canChangeRole(String currentUserId, UserAccount account) {
+        return !account.superadmin() && !account.userId().equals(currentUserId);
     }
 
     /** Trim the search text and cap its length; null becomes empty. */

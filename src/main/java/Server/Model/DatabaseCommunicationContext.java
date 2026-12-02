@@ -1475,6 +1475,69 @@ public class DatabaseCommunicationContext {
         }
     }
 
+    /** Outcome of a role change from the Account Management page. */
+    public enum RoleChangeResult {
+        /** The account now has the requested role. */
+        CHANGED,
+        /** Nothing changed: the account is missing, is the Superadmin, or is the acting admin's own. */
+        REFUSED,
+        /** The database could not be reached or rejected the change. */
+        ERROR
+    }
+
+    /**
+     * Grants or removes admin access. The safeguards are part of the statement itself,
+     * so checking and changing happen at once: the Superadmin ({@code is_superadmin}
+     * is NULL for everyone else) and the acting admin's own account never match.
+     */
+    static final String UPDATE_ROLE_SQL =
+            "UPDATE users SET is_admin = ? WHERE user_id = ? AND user_id <> ? AND is_superadmin IS NULL";
+
+    /**
+     * Grant or remove admin access for an account from the Account Management page.
+     *
+     * <p>The acting admin is published as {@code @actor_user_id} for the update, so the
+     * {@code log_user_changes} trigger records who made the change; that trigger also
+     * ends the account's sessions, so the new role applies at its next sign-in. The
+     * Superadmin and the acting admin's own account are never changed (see
+     * {@link #UPDATE_ROLE_SQL}); {@code protect_superadmin_update} guards the Superadmin too.</p>
+     *
+     * @param actorUserId id of the admin making the change
+     * @param targetUserId id of the account to change
+     * @param admin true to grant admin access, false to make the account a regular user
+     * @return CHANGED, REFUSED when the safeguards matched no row, or ERROR
+     */
+    public RoleChangeResult updateUserRole(String actorUserId, String targetUserId, boolean admin) {
+        String setActor = "SET @actor_user_id = ?";
+        String clearActor = "SET @actor_user_id = NULL";
+
+        try (Connection conn = getConnection()) {
+            try (PreparedStatement actorPs = conn.prepareStatement(setActor)) {
+                actorPs.setString(1, actorUserId);
+                actorPs.executeUpdate();
+            }
+
+            try {
+                try (PreparedStatement ps = conn.prepareStatement(UPDATE_ROLE_SQL)) {
+                    ps.setBoolean(1, admin);
+                    ps.setString(2, targetUserId);
+                    ps.setString(3, actorUserId);
+                    if (ps.executeUpdate() > 0) {
+                        return RoleChangeResult.CHANGED;
+                    }
+                    return RoleChangeResult.REFUSED;
+                }
+            } finally {
+                try (Statement st = conn.createStatement()) {
+                    st.executeUpdate(clearActor);
+                }
+            }
+        } catch (SQLException e) {
+            System.err.println("Error changing user role: " + e.getMessage());
+            return RoleChangeResult.ERROR;
+        }
+    }
+
     /** Close a database connection, suppressing any SQL error. */
     private static void closeQuietly(Connection conn) {
         if (conn != null) {

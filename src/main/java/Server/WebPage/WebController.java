@@ -172,6 +172,11 @@ public class WebController {
         Set<String> databaseIds = new HashSet<>();
         if (db != null) {
             for (Map<String, Object> row : db.getAllIncidents(500, 0)) {
+                // Latitude and longitude are nullable in the schema; an incident without a GPS fix cannot be shown
+                if (row.get("latitude") == null || row.get("longitude") == null) {
+                    System.err.println("Skipping incident " + row.get("incident_id") + ": no coordinates");
+                    continue;
+                }
                 Incident incident = toIncident(row);
                 merged.put(incident.incidentId(), incident);
                 databaseIds.add(incident.incidentId());
@@ -780,8 +785,19 @@ public class WebController {
                         @RequestParam(defaultValue = "all") String selection,
                         @RequestBody(required = false) List<String> incidentIds,
                         HttpSession httpSession) {
-        if (!AuthenticationController.isValidSession(db, session)) { 
-            return List.of(); 
+        if (!AuthenticationController.isValidSession(db, session)) {
+            return List.of();
+        }
+        // Export returns unmasked incidents, so it is admin-only like the reports page itself
+        if (!AuthenticationController.isAdminSession(db, session)) {
+            return List.of();
+        }
+        // The body is optional; with no ids sent, a "selected" export matches nothing
+        final List<String> selectedIds;
+        if (incidentIds == null) {
+            selectedIds = List.of();
+        } else {
+            selectedIds = incidentIds;
         }
 
         List<Incident> filteredIncidents = new ArrayList<>();
@@ -827,7 +843,7 @@ public class WebController {
             LocalTime timeUntil = (LocalTime) httpSession.getAttribute("rangeStopTime");
 
             return loadIncidentData().incidents().stream()
-                    .filter(i -> selection.equals("filtered") || incidentIds.contains(i.incidentId()))
+                    .filter(i -> selection.equals("filtered") || selectedIds.contains(i.incidentId()))
                     .filter(incident -> rangeFrom == null
                             || (!incident.createdTime().isBefore(rangeFrom) && incident.createdTime().isBefore(rangeUntil)))
                     .filter(incident -> timeFilter(incident, timeFrom, timeUntil))
@@ -1138,6 +1154,8 @@ public class WebController {
     private static final int MAX_BUG_REPORTS = 500;
     private static final int MAX_BUG_REPORT_LENGTH = 2000;
     private static final List<String> BUG_REPORTS = java.util.Collections.synchronizedList(new ArrayList<>());
+    // TODO: make these thread-safe (e.g. Collections.synchronizedList like BUG_REPORTS); request threads
+    //  modify them concurrently. Deferred while bug reports are in testing.
     private static final List<String> UNREAD_BUG_REPORTS = new ArrayList<>();
     private static final List<String> SEEN_BUG_REPORTS = new ArrayList<>();
 

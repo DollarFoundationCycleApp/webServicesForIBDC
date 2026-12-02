@@ -1329,25 +1329,125 @@ public class DatabaseCommunicationContext {
     }
 
     /**
-     * List one page of accounts for the Account Management page, newest first.
+     * SQL condition and its parameters for the Account Management search and filters.
      *
-     * <p>Only display fields are selected; password hashes and sessions are never
-     * read. {@code user_id} breaks ties so paging is stable.</p>
-     *
-     * @param limit maximum number of rows to return
-     * @param offset number of rows to skip
-     * @return account rows, or null when the query fails (an empty list means no accounts)
+     * @param where condition starting with " WHERE"; built only from fixed SQL fragments
+     * @param params values for the condition's placeholders, in order
      */
-    public List<Map<String, Object>> getUserAccounts(int limit, int offset) {
-        String sql = "SELECT user_id, username_or_email, full_name, email, is_admin, is_superadmin, "
-                + "is_suspended, created_at FROM users "
-                + "ORDER BY created_at DESC, user_id ASC LIMIT ? OFFSET ?";
+    record AccountFilter(String where, List<String> params) {
+    }
+
+    /**
+     * Build the condition for the Account Management search and filters.
+     *
+     * <p>The search matches part of the username, display name or email; the
+     * column collation makes it case-insensitive. Unknown role or status values
+     * add no condition, so only the listed values can change the query.</p>
+     *
+     * @param query search text, already trimmed; empty or null for no search
+     * @param role "user", "admin" or "superadmin"; anything else for every role
+     * @param status "active" or "suspended"; anything else for every status
+     * @return the condition and its parameters
+     */
+    static AccountFilter accountFilter(String query, String role, String status) {
+        StringBuilder where = new StringBuilder(" WHERE 1 = 1");
+        List<String> params = new ArrayList<>();
+
+        if (query != null && !query.isEmpty()) {
+            where.append(" AND (username_or_email LIKE ? OR full_name LIKE ? OR email LIKE ?)");
+            String pattern = "%" + escapeLike(query) + "%";
+            params.add(pattern);
+            params.add(pattern);
+            params.add(pattern);
+        }
+
+        // Roles are exclusive, matching the Role column: the Superadmin is not also listed as an Admin
+        if ("superadmin".equals(role)) {
+            where.append(" AND is_superadmin = 1");
+        } else if ("admin".equals(role)) {
+            where.append(" AND is_admin = 1 AND is_superadmin IS NULL");
+        } else if ("user".equals(role)) {
+            where.append(" AND is_admin = 0");
+        }
+
+        if ("active".equals(status)) {
+            where.append(" AND is_suspended = 0");
+        } else if ("suspended".equals(status)) {
+            where.append(" AND is_suspended = 1");
+        }
+        return new AccountFilter(where.toString(), params);
+    }
+
+    /**
+     * Escape LIKE wildcards so search text is matched literally ("50%" finds "50%",
+     * not every name starting with "50"). Backslash is MySQL's default LIKE escape.
+     */
+    static String escapeLike(String text) {
+        return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
+
+    /**
+     * Count the accounts matching the Account Management search and filters.
+     *
+     * @param query search text, already trimmed; empty for no search
+     * @param role role filter, see {@link #accountFilter}
+     * @param status status filter, see {@link #accountFilter}
+     * @return the number of matching accounts, or -1 when the query fails
+     */
+    public long countUserAccounts(String query, String role, String status) {
+        AccountFilter filter = accountFilter(query, role, status);
+        String sql = "SELECT COUNT(*) FROM users" + filter.where();
 
         try (Connection conn = getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
 
-            ps.setInt(1, limit);
-            ps.setInt(2, offset);
+            for (int i = 0; i < filter.params().size(); i++) {
+                ps.setString(i + 1, filter.params().get(i));
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return rs.getLong(1);
+                }
+                return 0;
+            }
+        } catch (SQLException e) {
+            System.err.println("Error counting user accounts: " + e.getMessage());
+            return -1;
+        }
+    }
+
+    /**
+     * List one page of accounts matching the Account Management search and filters,
+     * sorted by display name A to Z (the full name when set, otherwise the username).
+     *
+     * <p>Only display fields are selected; password hashes and sessions are never
+     * read. {@code user_id} breaks ties so paging is stable.</p>
+     *
+     * @param query search text, already trimmed; empty for no search
+     * @param role role filter, see {@link #accountFilter}
+     * @param status status filter, see {@link #accountFilter}
+     * @param limit maximum number of rows to return
+     * @param offset number of rows to skip
+     * @return account rows, or null when the query fails (an empty list means no matches)
+     */
+    public List<Map<String, Object>> getUserAccounts(String query, String role, String status,
+                                                     int limit, int offset) {
+        AccountFilter filter = accountFilter(query, role, status);
+        String sql = "SELECT user_id, username_or_email, full_name, email, is_admin, is_superadmin, "
+                + "is_suspended, created_at FROM users" + filter.where()
+                + " ORDER BY COALESCE(NULLIF(TRIM(full_name), ''), username_or_email) ASC, user_id ASC"
+                + " LIMIT ? OFFSET ?";
+
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            int index = 1;
+            for (String param : filter.params()) {
+                ps.setString(index, param);
+                index++;
+            }
+            ps.setInt(index, limit);
+            ps.setInt(index + 1, offset);
 
             List<Map<String, Object>> accounts = new ArrayList<>();
             try (ResultSet rs = ps.executeQuery()) {

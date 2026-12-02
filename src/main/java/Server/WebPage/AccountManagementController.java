@@ -1,11 +1,15 @@
 package Server.WebPage;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Controller;
@@ -23,13 +27,23 @@ import Server.Model.UserAccount;
  * every account.
  *
  * <p>Kept separate from {@link WebController} so existing pages are untouched.
- * Search, filters, sorting and account actions are not implemented yet.</p>
+ * The list is sorted by name A to Z and supports search and role/status filters.
+ * The per-row actions menu is shown, but its actions are not implemented yet.</p>
  */
 @Controller
 public class AccountManagementController {
 
     /** Rows per page, matching the Reports page default. */
     static final int PAGE_SIZE = 10;
+
+    /** Longest search text accepted; longer input is cut to this length. */
+    static final int MAX_QUERY_LENGTH = 100;
+
+    /** Role filter values the page accepts; anything else means every role. */
+    static final Set<String> ROLES = Set.of("user", "admin", "superadmin");
+
+    /** Status filter values the page accepts; anything else means every status. */
+    static final Set<String> STATUSES = Set.of("active", "suspended");
 
     /** Local time zone used to show the date each account was created. */
     @Value("${app.time-zone:America/Phoenix}")
@@ -47,17 +61,24 @@ public class AccountManagementController {
     }
 
     /**
-     * Show one page of accounts. Signed-out visitors go to the login page and
+     * Show one page of accounts, sorted by name A to Z, optionally narrowed by a
+     * search and role/status filters. Signed-out visitors go to the login page and
      * non-admins to My Incidents, matching the other admin-only pages.
      *
      * @param session session cookie of the visitor
      * @param page requested page number; out-of-range values are clamped
+     * @param q search text for username, display name or email; trimmed and length-capped
+     * @param role role filter ("user", "admin", "superadmin"); other values are ignored
+     * @param status status filter ("active", "suspended"); other values are ignored
      * @param model view model for the template
      * @return the Account Management view, or a redirect
      */
     @GetMapping("/accounts")
     public String accounts(@CookieValue(value = "SESSION", required = false) String session,
                            @RequestParam(defaultValue = "1") int page,
+                           @RequestParam(required = false) String q,
+                           @RequestParam(required = false) String role,
+                           @RequestParam(required = false) String status,
                            Model model) {
         AuthenticationController.Session user = AuthenticationController.getSession(db, session);
         if (user == null) {
@@ -68,18 +89,30 @@ public class AccountManagementController {
         }
         addSidebar(user, model);
 
+        String query = cleanQuery(q);
+        String roleFilter = allowed(role, ROLES);
+        String statusFilter = allowed(status, STATUSES);
+
         // A valid session means the database is reachable, so db is not null here
         long totalUsers = db.countUsers();
-        int totalPages = Math.max(1, (int) Math.ceil(totalUsers / (double) PAGE_SIZE));
+        long matchingUsers = db.countUserAccounts(query, roleFilter, statusFilter);
+        boolean loadError = matchingUsers < 0;
+        if (loadError) {
+            matchingUsers = 0;
+        }
+        int totalPages = Math.max(1, (int) Math.ceil(matchingUsers / (double) PAGE_SIZE));
         int currentPage = Math.min(Math.max(page, 1), totalPages);
         int offset = (currentPage - 1) * PAGE_SIZE;
 
-        List<Map<String, Object>> rows = db.getUserAccounts(PAGE_SIZE, offset);
-        boolean loadError = rows == null;
         List<UserAccount> accounts = new ArrayList<>();
         if (!loadError) {
-            for (Map<String, Object> row : rows) {
-                accounts.add(toAccount(row));
+            List<Map<String, Object>> rows = db.getUserAccounts(query, roleFilter, statusFilter, PAGE_SIZE, offset);
+            if (rows == null) {
+                loadError = true;
+            } else {
+                for (Map<String, Object> row : rows) {
+                    accounts.add(toAccount(row));
+                }
             }
         }
 
@@ -91,15 +124,86 @@ public class AccountManagementController {
             rangeTo = offset + accounts.size();
         }
 
+        List<Integer> buttons = pageButtons(currentPage, totalPages);
+        // Every link the page needs, each keeping the current search and filters
+        Map<Integer, String> pageUrls = new HashMap<>();
+        for (int p = Math.max(1, currentPage - 1); p <= Math.min(totalPages, currentPage + 1); p++) {
+            pageUrls.put(p, accountsUrl(p, query, roleFilter, statusFilter));
+        }
+        for (Integer p : buttons) {
+            if (p > 0) {
+                pageUrls.put(p, accountsUrl(p, query, roleFilter, statusFilter));
+            }
+        }
+
         model.addAttribute("accounts", accounts);
         model.addAttribute("loadError", loadError);
         model.addAttribute("totalUsers", totalUsers);
+        model.addAttribute("matchingUsers", matchingUsers);
+        model.addAttribute("q", query);
+        model.addAttribute("role", roleFilter);
+        model.addAttribute("status", statusFilter);
+        model.addAttribute("searchOrFilterActive",
+                !query.isEmpty() || !roleFilter.isEmpty() || !statusFilter.isEmpty());
+        model.addAttribute("activeFilterCount", activeFilterCount(roleFilter, statusFilter));
         model.addAttribute("currentPage", currentPage);
         model.addAttribute("totalPages", totalPages);
-        model.addAttribute("pageButtons", pageButtons(currentPage, totalPages));
+        model.addAttribute("pageButtons", buttons);
+        model.addAttribute("pageUrls", pageUrls);
         model.addAttribute("rangeFrom", rangeFrom);
         model.addAttribute("rangeTo", rangeTo);
         return "accountManagementView";
+    }
+
+    /** Trim the search text and cap its length; null becomes empty. */
+    static String cleanQuery(String q) {
+        if (q == null) {
+            return "";
+        }
+        String trimmed = q.trim();
+        if (trimmed.length() > MAX_QUERY_LENGTH) {
+            return trimmed.substring(0, MAX_QUERY_LENGTH);
+        }
+        return trimmed;
+    }
+
+    /** The value when it is one of the allowed options, otherwise empty (no filter). */
+    static String allowed(String value, Set<String> options) {
+        if (value != null && options.contains(value)) {
+            return value;
+        }
+        return "";
+    }
+
+    /** Number of filters in use, shown on the Filter button. Search is not counted. */
+    private static int activeFilterCount(String role, String status) {
+        int count = 0;
+        if (!role.isEmpty()) {
+            count++;
+        }
+        if (!status.isEmpty()) {
+            count++;
+        }
+        return count;
+    }
+
+    /**
+     * Link to one page of the list, keeping only the search and filters that are set.
+     * Values are form-encoded, the way the server decodes query strings, so "+", "&"
+     * and other symbols in a search survive the round trip.
+     */
+    static String accountsUrl(int page, String query, String role, String status) {
+        StringBuilder url = new StringBuilder("/accounts?page=").append(page);
+        if (!query.isEmpty()) {
+            url.append("&q=").append(URLEncoder.encode(query, StandardCharsets.UTF_8));
+        }
+        if (!role.isEmpty()) {
+            url.append("&role=").append(URLEncoder.encode(role, StandardCharsets.UTF_8));
+        }
+        if (!status.isEmpty()) {
+            url.append("&status=").append(URLEncoder.encode(status, StandardCharsets.UTF_8));
+        }
+        return url.toString();
     }
 
     /**

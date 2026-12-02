@@ -27,13 +27,33 @@
     font-weight: normal;
 }
 
+/* Toolbar: the Reports search and Filter controls, sized for the card header */
+.account-management .am-toolbar {
+    margin-bottom: 0;
+    margin-left: auto;
+}
+
+.account-management .am-search {
+    width: 280px;
+    max-width: 100%;
+}
+
+/* The Filter button sits at the card's right edge, so open the popover leftwards
+   instead of centring it (Reports centres it), keeping it on screen */
+.account-management #account-filter-popover {
+    left: auto;
+    right: anchor(right);
+    transform: none;
+    max-width: calc(100vw - 32px);
+}
+
 /* Wide tables scroll inside the card instead of widening the page */
 .account-management .am-table-scroll {
     overflow-x: auto;
 }
 
 .account-management .am-table {
-    min-width: 560px;
+    min-width: 620px;
 }
 
 .account-management .am-table th,
@@ -122,6 +142,85 @@
 .account-management .am-status-suspended {
     background-color: #f0f0f0;
     color: #555555;
+}
+
+/* Row actions: a small ⋮ button opening a popover menu */
+.account-management .am-actions-col,
+.account-management .am-actions-cell {
+    width: 56px;
+    text-align: right;
+}
+
+.account-management .am-row-menu-button {
+    width: 32px;
+    height: 32px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: none;
+    color: #333333;
+    font-size: 1.1rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.account-management .am-row-menu-button:hover {
+    border-color: #d8d8d8;
+    background-color: #ffffff;
+}
+
+/* Same panel look as the Reports export popover, opening below and left of its button */
+.account-management .am-row-menu {
+    top: calc(anchor(bottom) + 4px);
+    right: anchor(right);
+    left: auto;
+    bottom: auto;
+    margin: 0;
+    min-width: 180px;
+    padding: 6px;
+    background-color: #ffffff;
+    border: 1px solid #d8d8d8;
+    border-radius: 4px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    text-align: left;
+}
+
+.account-management .am-row-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 10px;
+    border: none;
+    border-radius: 4px;
+    background: none;
+    font-size: 0.85rem;
+    color: #222222;
+    text-align: left;
+}
+
+.account-management .am-row-menu-item .icon {
+    width: 18px;
+    height: 18px;
+}
+
+/* Actions are shown but not implemented yet */
+.account-management .am-row-menu-item[aria-disabled="true"] {
+    color: #999999;
+    cursor: not-allowed;
+}
+
+.account-management .am-row-menu-item[aria-disabled="true"] .icon {
+    opacity: 0.45;
+}
+
+/* Text for screen readers only (the Actions column heading) */
+.account-management .am-visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
 }
 
 /* Footer: range on the left, pages on the right */

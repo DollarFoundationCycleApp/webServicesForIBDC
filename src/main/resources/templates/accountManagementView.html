@@ -78,16 +78,85 @@
                 <h2 class="panel-title am-panel-title" id="am-panel-title">
                     All Users <span class="am-count" th:text="'(' + ${totalUsers} + ')'">(0)</span>
                 </h2>
-                <!-- Toolbar (search, filters, Add User) is not implemented yet -->
+                <!-- Search and Filter reuse the Reports toolbar classes and icons; Add User is not implemented yet -->
+                <div class="filter-items am-toolbar">
+                    <form th:action="@{/accounts}" method="get" role="search">
+                        <input type="hidden" name="role" th:if="${!role.isEmpty()}" th:value="${role}">
+                        <input type="hidden" name="status" th:if="${!status.isEmpty()}" th:value="${status}">
+                        <div class="keyword-filter-wrap am-search">
+                            <input type="search" id="account-search" name="q" th:value="${q}"
+                                   placeholder="Search users..." autocomplete="off" maxlength="100"
+                                   aria-label="Search users by name or email">
+                            <button type="submit" aria-label="Search">
+                                <img class="icon" th:src="@{/icons/magnify.svg}" alt="">
+                            </button>
+                        </div>
+                    </form>
+
+                    <button type="button" class="filter-button" popovertarget="account-filter-popover">
+                        <img class="icon" th:src="@{/icons/filter-outline.svg}" alt="">
+                        Filter
+                        <span th:if="${activeFilterCount > 0}" th:text="'(' + ${activeFilterCount} + ')'">(1)</span>
+                    </button>
+
+                    <div id="account-filter-popover" class="filter-popover" popover>
+                        <div class="popover-header">
+                            <label class="advanced-filters">Filters</label>
+                            <button type="button" class="close-button" popovertarget="account-filter-popover"
+                                    popovertargetaction="hide" aria-label="Close">&times;</button>
+                        </div>
+
+                        <form class="filter-menu" th:action="@{/accounts}" method="get">
+                            <input type="hidden" name="q" th:if="${!q.isEmpty()}" th:value="${q}">
+
+                            <div class="filter-row full">
+                                <label for="account-role-filter">Role</label>
+                                <label for="account-status-filter">Status</label>
+                            </div>
+
+                            <div class="filter-row full">
+                                <select id="account-role-filter" name="role">
+                                    <option value="">All</option>
+                                    <option value="user" th:selected="${role == 'user'}">User</option>
+                                    <option value="admin" th:selected="${role == 'admin'}">Admin</option>
+                                    <option value="superadmin" th:selected="${role == 'superadmin'}">Super Admin</option>
+                                </select>
+                                <select id="account-status-filter" name="status">
+                                    <option value="">All</option>
+                                    <option value="active" th:selected="${status == 'active'}">Active</option>
+                                    <option value="suspended" th:selected="${status == 'suspended'}">Suspended</option>
+                                </select>
+                            </div>
+
+                            <div class="filter-row full">
+                                <button form="account-clear-filters" class="reset-button" type="submit">
+                                    <img class="icon" th:src="@{/icons/refresh.svg}" alt="">
+                                    Clear
+                                </button>
+                                <button type="submit" class="apply-filters-button">Apply Filters</button>
+                            </div>
+                        </form>
+
+                        <!-- Clear keeps the search text and drops the role and status filters -->
+                        <form id="account-clear-filters" th:action="@{/accounts}" method="get">
+                            <input type="hidden" name="q" th:if="${!q.isEmpty()}" th:value="${q}">
+                        </form>
+                    </div>
+                </div>
             </div>
 
             <div class="am-state am-state-error" role="alert" th:if="${loadError}">
                 Users could not be loaded.
-                <a class="am-link" th:href="@{/accounts(page=${currentPage})}">Try again</a>
+                <a class="am-link" th:href="@{${pageUrls.get(currentPage)}}">Try again</a>
             </div>
 
-            <div class="am-state" th:if="${!loadError and totalUsers == 0}">
+            <div class="am-state" th:if="${!loadError and totalUsers == 0 and !searchOrFilterActive}">
                 No users found.
+            </div>
+
+            <div class="am-state" th:if="${!loadError and matchingUsers == 0 and searchOrFilterActive}">
+                No users match your search or filters.
+                <a class="am-link" th:href="@{/accounts}">Clear filters</a>
             </div>
 
             <div class="am-table-scroll" th:if="${!accounts.isEmpty()}">
@@ -98,10 +167,11 @@
                             <th scope="col">Role</th>
                             <th scope="col">Status</th>
                             <th scope="col">Date added</th>
+                            <th scope="col" class="am-actions-col"><span class="am-visually-hidden">Actions</span></th>
                         </tr>
                     </thead>
                     <tbody>
-                        <tr th:each="account : ${accounts}">
+                        <tr th:each="account, row : ${accounts}">
                             <td>
                                 <div class="am-user">
                                     <span class="am-avatar" aria-hidden="true" th:text="${account.initials()}">JS</span>
@@ -127,6 +197,25 @@
                                 <span th:if="${account.joinedOn() != null}" th:text="${#temporals.format(account.joinedOn(), 'MMM d, yyyy')}">Dec 1, 2026</span>
                                 <span th:if="${account.joinedOn() == null}" aria-label="Unknown">&mdash;</span>
                             </td>
+                            <td class="am-actions-cell">
+                                <!-- Each row's menu is anchored to its own button, the way Reports anchors its popovers -->
+                                <button type="button" class="am-row-menu-button"
+                                        th:attr="popovertarget=${'account-menu-' + row.index},
+                                                 aria-label=${'Actions for ' + account.displayName()}"
+                                        th:style="${'anchor-name: --account-menu-' + row.index}">&#8942;</button>
+                                <div class="am-row-menu" popover
+                                     th:id="${'account-menu-' + row.index}"
+                                     th:style="${'position-anchor: --account-menu-' + row.index}">
+                                    <button type="button" class="am-row-menu-item" aria-disabled="true">
+                                        <img class="icon" th:src="@{/icons/key.svg}" alt="">
+                                        <span>Change role</span>
+                                    </button>
+                                    <button type="button" class="am-row-menu-item" aria-disabled="true">
+                                        <img class="icon" th:src="@{/icons/gavel.svg}" alt="">
+                                        <span th:text="${account.suspended()} ? 'Unsuspend account' : 'Suspend account'">Suspend account</span>
+                                    </button>
+                                </div>
+                            </td>
                         </tr>
                     </tbody>
                 </table>
@@ -135,25 +224,25 @@
             <div class="am-panel-footer" th:if="${!accounts.isEmpty()}">
                 <span class="am-range">
                     Showing <span th:text="${rangeFrom}">1</span>&ndash;<span th:text="${rangeTo}">10</span>
-                    of <span th:text="${totalUsers}">44</span>
+                    of <span th:text="${matchingUsers}">44</span>
                 </span>
 
                 <nav class="page-selector am-pagination" aria-label="Pages" th:if="${totalPages gt 1}">
                     <a class="page-button" th:if="${currentPage gt 1}"
-                       th:href="@{/accounts(page=${currentPage - 1})}">Previous</a>
+                       th:href="@{${pageUrls.get(currentPage - 1)}}">Previous</a>
                     <span class="page-button disabled" th:unless="${currentPage gt 1}" aria-disabled="true">Previous</span>
 
                     <th:block th:each="p : ${pageButtons}">
                         <span class="page-button ellipsis" th:if="${p == -1}" aria-hidden="true">&hellip;</span>
                         <a class="page-button" th:if="${p != -1 and p != currentPage}"
-                           th:href="@{/accounts(page=${p})}" th:text="${p}"
+                           th:href="@{${pageUrls.get(p)}}" th:text="${p}"
                            th:attr="aria-label='Page ' + ${p}">1</a>
                         <span class="page-button active" th:if="${p == currentPage}" aria-current="page"
                               th:text="${p}" th:attr="aria-label='Page ' + ${p}">1</span>
                     </th:block>
 
                     <a class="page-button" th:if="${currentPage lt totalPages}"
-                       th:href="@{/accounts(page=${currentPage + 1})}">Next</a>
+                       th:href="@{${pageUrls.get(currentPage + 1)}}">Next</a>
                     <span class="page-button disabled" th:unless="${currentPage lt totalPages}" aria-disabled="true">Next</span>
                 </nav>
             </div>

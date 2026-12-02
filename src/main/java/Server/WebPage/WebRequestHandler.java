@@ -55,7 +55,6 @@ public class WebRequestHandler {
                 .body(Map.of(
                     "authenticated", true,
                     "userId", session.userId(),
-                    "sessionToken", sessionToken,
                     "isAdmin", session.isAdmin()
         ));
     }
@@ -86,7 +85,6 @@ public class WebRequestHandler {
                     "registered", true,
                     "message", result.message(),
                     "userId", session.userId(),
-                    "sessionToken", result.sessionToken(),
                     "isAdmin", session.isAdmin()
         ));
     }

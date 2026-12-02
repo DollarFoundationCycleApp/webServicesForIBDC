@@ -15,6 +15,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import Server.Controller.AuthenticationController;
 import Server.Model.DatabaseCommunicationContext;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpSession;
 
 // Handles the different request endpoints from the web
 @RestController
@@ -26,7 +28,8 @@ public class WebRequestHandler {
     }
 
     @PostMapping(value = "/api/login", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<Map<String, Object>> loginJson(@RequestBody LoginRequest request) {
+    public ResponseEntity<Map<String, Object>> loginJson(@RequestBody LoginRequest request,
+                                                         HttpServletRequest httpRequest) {
         String sessionToken = AuthenticationController.authenticateUser(
                 db,
                 request.usernameOrEmail(),
@@ -56,6 +59,7 @@ public class WebRequestHandler {
                             "message", "Could not start a session. Please try again."
                     ));
         }
+        clearPageState(httpRequest);
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, sessionCookie(sessionToken).toString())
@@ -67,7 +71,8 @@ public class WebRequestHandler {
     }
 
     @PostMapping(value = "/api/register", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<Map<String, Object>> registerJson(@RequestBody RegisterRequest request) {
+    public ResponseEntity<Map<String, Object>> registerJson(@RequestBody RegisterRequest request,
+                                                            HttpServletRequest httpRequest) {
         AuthenticationController.RegisterResult result = AuthenticationController.register(
                 db,
                 request.username(),
@@ -93,6 +98,7 @@ public class WebRequestHandler {
                             "message", "Account created. Please sign in."
                     ));
         }
+        clearPageState(httpRequest);
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, sessionCookie(result.sessionToken()).toString())
@@ -113,6 +119,18 @@ public class WebRequestHandler {
         };
     }
 
+    /**
+     * Discard the servlet session that holds per-browser page state (the Reports
+     * search, filters, date range and time window), so the next account signed in
+     * on this browser starts clean instead of inheriting the previous user's filters.
+     */
+    private static void clearPageState(HttpServletRequest httpRequest) {
+        HttpSession pageState = httpRequest.getSession(false);
+        if (pageState != null) {
+            pageState.invalidate();
+        }
+    }
+
     private static ResponseCookie sessionCookie(String sessionToken) {
         return ResponseCookie.from("SESSION", sessionToken)
             .httpOnly(true)
@@ -125,9 +143,11 @@ public class WebRequestHandler {
 
     @PostMapping(value = "/api/logout", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Map<String, Object>> logoutJson(
-            @CookieValue(value = "SESSION", required = false) String sessionToken) {
-        
+            @CookieValue(value = "SESSION", required = false) String sessionToken,
+            HttpServletRequest httpRequest) {
+
                 AuthenticationController.logout(db, sessionToken);
+                clearPageState(httpRequest);
                 ResponseCookie expCookie = ResponseCookie.from("SESSION", "")
                     .httpOnly(true)
                     //.secure(true)

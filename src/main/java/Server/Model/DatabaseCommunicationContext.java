@@ -1328,6 +1328,53 @@ public class DatabaseCommunicationContext {
         return getAdminUserIds();
     }
 
+    /**
+     * List one page of accounts for the Account Management page, newest first.
+     *
+     * <p>Only display fields are selected; password hashes and sessions are never
+     * read. {@code user_id} breaks ties so paging is stable.</p>
+     *
+     * @param limit maximum number of rows to return
+     * @param offset number of rows to skip
+     * @return account rows, or null when the query fails (an empty list means no accounts)
+     */
+    public List<Map<String, Object>> getUserAccounts(int limit, int offset) {
+        String sql = "SELECT user_id, username_or_email, full_name, email, is_admin, is_superadmin, "
+                + "is_suspended, created_at FROM users "
+                + "ORDER BY created_at DESC, user_id ASC LIMIT ? OFFSET ?";
+
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            ps.setInt(1, limit);
+            ps.setInt(2, offset);
+
+            List<Map<String, Object>> accounts = new ArrayList<>();
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    Map<String, Object> account = new HashMap<>();
+                    account.put("user_id", rs.getString("user_id"));
+                    account.put("username_or_email", rs.getString("username_or_email"));
+                    account.put("full_name", rs.getString("full_name"));
+                    account.put("email", rs.getString("email"));
+                    account.put("is_admin", rs.getBoolean("is_admin"));
+                    // NULL for everyone but the Superadmin; getBoolean reads NULL as false
+                    account.put("is_superadmin", rs.getBoolean("is_superadmin"));
+                    account.put("is_suspended", rs.getBoolean("is_suspended"));
+                    Timestamp createdAt = rs.getTimestamp("created_at");
+                    if (createdAt != null) {
+                        account.put("created_at", createdAt.toInstant());
+                    }
+                    accounts.add(account);
+                }
+            }
+            return accounts;
+        } catch (SQLException e) {
+            System.err.println("Error fetching user accounts: " + e.getMessage());
+            return null;
+        }
+    }
+
     /** Close a database connection, suppressing any SQL error. */
     private static void closeQuietly(Connection conn) {
         if (conn != null) {

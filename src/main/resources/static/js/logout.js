@@ -4,6 +4,8 @@ document.getElementById('logout-button').addEventListener('click', async () => {
             method: 'POST',
         });
     } finally {
+        // Forget this user's calendar range and Reports selection so the next user starts clean
+        sessionStorage.clear();
         window.location.href = '/';
     }
 });

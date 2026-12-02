@@ -68,14 +68,19 @@ public class AuthenticationController {
         if (db != null) {
             Map<String, Object> user = db.findUserByUsernameOrEmail(identifier);
             if (user != null) {
-                String storedHash = String.valueOf(user.get("password_hash"));
+                String storedHash = text(user.get("password_hash"));
+                String userId = text(user.get("user_id"));
+                // A row missing its hash or id can never sign in
+                if (storedHash.isEmpty() || userId.isEmpty()) {
+                    return null;
+                }
                 if (!hashPassword(password).equalsIgnoreCase(storedHash)) {
                     return null;
                 }
                 if (Boolean.TRUE.equals(user.get("is_suspended"))) {
                     return "suspended";
                 }
-                return createSession(db, String.valueOf(user.get("user_id")));
+                return createSession(db, userId);
             }
         }
 
@@ -111,11 +116,16 @@ public class AuthenticationController {
         if (db != null) {
             Map<String, Object> user = db.findUserByUsernameOrEmail(identifier);
             if (user != null) {
-                String storedHash = String.valueOf(user.get("password_hash"));
+                String storedHash = text(user.get("password_hash"));
+                String userId = text(user.get("user_id"));
+                // A row missing its hash or id can never sign in (an empty hash from the app must not match)
+                if (storedHash.isEmpty() || userId.isEmpty()) {
+                    return null;
+                }
                 if (!normalizedHash.equalsIgnoreCase(storedHash)) {
                     return null;
                 }
-                return createSession(db, String.valueOf(user.get("user_id")));
+                return createSession(db, userId);
             }
         }
 
@@ -177,6 +187,9 @@ public class AuthenticationController {
     }
 
     private static String createSession(DatabaseCommunicationContext db, String userId) {
+        if (db == null) {
+            return null;
+        }
         String sessionId = UUID.randomUUID().toString();
         Instant expiresAt = Instant.now().plus(SESSION_LIFETIME);
 
@@ -211,7 +224,7 @@ public class AuthenticationController {
 
     /** Details of the signed-in account, or null for an unknown token. */
     public static Session getSession(DatabaseCommunicationContext db, String sessionId) {
-        if (sessionId == null || sessionId.isEmpty()) return null;
+        if (db == null || sessionId == null || sessionId.isEmpty()) return null;
         Map<String, Object> session = db.getSession(sessionId);
         if (session != null) {
             return new Session(
@@ -224,12 +237,12 @@ public class AuthenticationController {
     }
 
     public static boolean isValidSession(DatabaseCommunicationContext db, String sessionId) {
-        if (sessionId == null || sessionId.isEmpty()) return false;
+        if (db == null || sessionId == null || sessionId.isEmpty()) return false;
         return db.getSession(sessionId) != null;
     }
 
     public static String getUserID(DatabaseCommunicationContext db, String sessionId) {
-        if (sessionId == null || sessionId.isEmpty()) return null;
+        if (db == null || sessionId == null || sessionId.isEmpty()) return null;
         Map<String, Object> session = db.getSession(sessionId);
         if (session != null) return text(session.get("user_id"));
         return null;
@@ -242,7 +255,7 @@ public class AuthenticationController {
     }
 
     public static boolean logout(DatabaseCommunicationContext db, String sessionId) {
-        if (sessionId == null || sessionId.isEmpty()) return false;
+        if (db == null || sessionId == null || sessionId.isEmpty()) return false;
         return db.deleteSession(sessionId);
     }
 

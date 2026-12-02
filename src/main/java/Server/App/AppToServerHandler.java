@@ -58,6 +58,8 @@ public class AppToServerHandler {
                                                                 DatabaseCommunicationContext db) {
         ServerToApp.Builder response = ServerToApp.newBuilder();
 
+        // TODO: verify the sender's session token before trusting userId; any client can currently
+        //  submit incidents under another user's id. Deferred while incident submission is in testing.
         String userId = request.getUserId();
         Incident incident = request.getIncident();
         List<IncidentPhoto> photos = request.getPhotosList();

@@ -49,6 +49,13 @@ public class WebRequestHandler {
         }
 
         AuthenticationController.Session session = AuthenticationController.getSession(db, sessionToken);
+        if (session == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(Map.of(
+                            "authenticated", false,
+                            "message", "Could not start a session. Please try again."
+                    ));
+        }
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, sessionCookie(sessionToken).toString())
@@ -78,6 +85,14 @@ public class WebRequestHandler {
         }
 
         AuthenticationController.Session session = AuthenticationController.getSession(db, result.sessionToken());
+        if (session == null) {
+            // The account exists, so report success but ask the user to sign in themselves
+            return ResponseEntity.ok()
+                    .body(Map.of(
+                            "registered", true,
+                            "message", "Account created. Please sign in."
+                    ));
+        }
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, sessionCookie(result.sessionToken()).toString())

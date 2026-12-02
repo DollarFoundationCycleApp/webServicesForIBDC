@@ -315,6 +315,32 @@ public class WebControllerTest {
         assertEquals(List.of("Camry"), controller.vehicleModels(admin, "Toyota"));
     }
 
+    /** Export returns unmasked incidents, so a non-admin calling the endpoint directly gets nothing. */
+    @Test
+    public void exportIsAdminOnly() {
+        FakeDatabase db = new FakeDatabase();
+        WebController controller = new WebController(db);
+
+        try (MockedStatic<AuthenticationController> auth = asUser("user", "user-1", false)) {
+            assertEquals(List.of(), controller.expoertIncidents("user", "all", null, new MockHttpSession()));
+        }
+
+        String admin = AuthenticationController.authenticateUser(db, "admin", "password");
+        assertFalse(controller.expoertIncidents(admin, "all", null, new MockHttpSession()).isEmpty());
+    }
+
+    /** A "selected" export sent without a body matches nothing instead of failing. */
+    @Test
+    public void selectedExportWithoutIdsIsEmpty() {
+        FakeDatabase db = new FakeDatabase();
+        String admin = AuthenticationController.authenticateUser(db, "admin", "password");
+        MockHttpSession httpSession = new MockHttpSession();
+        httpSession.setAttribute("rangeAllTime", true);
+
+        assertEquals(List.of(), new WebController(db).expoertIncidents(admin, "selected", null, httpSession));
+        assertEquals(1, new WebController(db).expoertIncidents(admin, "selected", List.of("300"), httpSession).size());
+    }
+
     /**
      * Reports follow the calendar: the chosen range sticks in the session so
      * paging keeps it, "All time" shows everything, and a first visit uses

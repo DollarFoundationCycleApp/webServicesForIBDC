@@ -1,6 +1,7 @@
 package Server.Model;
 
 import java.io.BufferedReader;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -32,18 +33,33 @@ public class LocationModel {
     @PostConstruct
     void loadCities() {
         // Load every city in USCities1000.txt (sorted by population below for autocomplete ranking)
-        try (var in = new BufferedReader(new InputStreamReader(
-            getClass().getResourceAsStream("/USCities1000.txt"), StandardCharsets.UTF_8))) {
+        InputStream file = getClass().getResourceAsStream("/USCities1000.txt");
+        if (file == null) {
+            System.out.println("USCities1000.txt not found on the classpath; city lookup and autocomplete are disabled");
+            return;
+        }
+        try (var in = new BufferedReader(new InputStreamReader(file, StandardCharsets.UTF_8))) {
 
             String line;
+            int lineNumber = 0;
             while ((line = in.readLine()) != null) {
+                lineNumber++;
                 String[] l = line.split("\t");
-                String city = l[1];
-                String state = l[10];
-                int pop = Integer.parseInt(l[14]);
-                double latitude = Double.parseDouble(l[4]);
-                double longitude = Double.parseDouble(l[5]);
-                cities.add(new City(city + ", "+ state, pop, latitude, longitude));
+                // One malformed line is skipped instead of stopping the whole load
+                if (l.length < 15) {
+                    System.out.println("Skipping USCities1000.txt line " + lineNumber + ": expected 15+ columns, found " + l.length);
+                    continue;
+                }
+                try {
+                    String city = l[1];
+                    String state = l[10];
+                    int pop = Integer.parseInt(l[14]);
+                    double latitude = Double.parseDouble(l[4]);
+                    double longitude = Double.parseDouble(l[5]);
+                    cities.add(new City(city + ", "+ state, pop, latitude, longitude));
+                } catch (NumberFormatException e) {
+                    System.out.println("Skipping USCities1000.txt line " + lineNumber + ": " + e.getMessage());
+                }
             }
         } catch (Exception e) {
             System.out.println("Failed to load Cities1000... " + e);

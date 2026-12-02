@@ -145,9 +145,10 @@ public class DatabaseCommunicationContext {
             }
 
             if (vehicle != null) {
-                if (!vehicle.getVehicleMake().isEmpty() || vehicle.getVehicleMake() != null) {
+                // Protobuf string getters never return null; an unset field is ""
+                if (!vehicle.getVehicleMake().isEmpty()) {
                     storeVehicleMake(vehicle.getVehicleMake());
-                    if (!vehicle.getVehicleModel().isEmpty() || vehicle.getVehicleModel() != null) {
+                    if (!vehicle.getVehicleModel().isEmpty()) {
                         storeVehicleModel(vehicle.getVehicleMake(), vehicle.getVehicleModel());
                     }
                 }

@@ -162,6 +162,24 @@
                 <p class="am-notice am-notice-error" role="alert" th:if="${outcome == 'role-error'}">
                     The role could not be changed. Please try again.
                 </p>
+                <p class="am-notice" role="status" th:if="${outcome == 'suspended'}">
+                    Account suspended. The user has been signed out and cannot sign in.
+                </p>
+                <p class="am-notice" role="status" th:if="${outcome == 'unsuspended'}">
+                    Account unsuspended. The user can sign in again.
+                </p>
+                <p class="am-notice am-notice-error" role="alert" th:if="${outcome == 'suspend-self'}">
+                    You cannot suspend your own account.
+                </p>
+                <p class="am-notice am-notice-error" role="alert" th:if="${outcome == 'suspend-refused'}">
+                    That account cannot be suspended.
+                </p>
+                <p class="am-notice am-notice-error" role="alert" th:if="${outcome == 'suspend-invalid'}">
+                    Choose whether to suspend or unsuspend the account.
+                </p>
+                <p class="am-notice am-notice-error" role="alert" th:if="${outcome == 'suspend-error'}">
+                    The account could not be updated. Please try again.
+                </p>
             </th:block>
 
             <div class="am-state am-state-error" role="alert" th:if="${loadError}">
@@ -227,7 +245,7 @@
                                      th:style="${'position-anchor: --account-menu-' + row.index}">
                                     <!-- Enabled rows open the Change role dialog; the Super Admin and your own row stay disabled -->
                                     <button type="button" class="am-row-menu-item am-change-role"
-                                            th:with="allowed=${changeRoleAllowed.contains(account.userId())}"
+                                            th:with="allowed=${manageable.contains(account.userId())}"
                                             th:attr="aria-disabled=${!allowed},
                                                      data-action=@{/accounts/{id}/role(id=${account.userId()})},
                                                      data-user-name=${account.displayName()},
@@ -237,7 +255,15 @@
                                         <img class="icon" th:src="@{/icons/key.svg}" alt="">
                                         <span>Change role</span>
                                     </button>
-                                    <button type="button" class="am-row-menu-item" aria-disabled="true">
+                                    <!-- Enabled rows open the suspend confirmation; same rows are disabled as Change role -->
+                                    <button type="button" class="am-row-menu-item am-suspend"
+                                            th:with="allowed=${manageable.contains(account.userId())}"
+                                            th:attr="aria-disabled=${!allowed},
+                                                     data-action=@{/accounts/{id}/suspension(id=${account.userId()})},
+                                                     data-user-name=${account.displayName()},
+                                                     data-suspend=${!account.suspended()},
+                                                     title=${account.superadmin()} ? 'The Super Admin cannot be suspended'
+                                                           : (${account.userId() == currentUserId} ? 'You cannot suspend your own account' : null)">
                                         <img class="icon" th:src="@{/icons/gavel.svg}" alt="">
                                         <span th:text="${account.suspended()} ? 'Unsuspend account' : 'Suspend account'">Suspend account</span>
                                     </button>
@@ -290,15 +316,31 @@
                     </label>
                 </fieldset>
 
-                <!-- Return to the same list page, search and filters afterwards -->
-                <input type="hidden" name="page" th:value="${currentPage}">
-                <input type="hidden" name="q" th:if="${!q.isEmpty()}" th:value="${q}">
-                <input type="hidden" name="role" th:if="${!role.isEmpty()}" th:value="${role}">
-                <input type="hidden" name="status" th:if="${!status.isEmpty()}" th:value="${status}">
+                <!-- Return to the same list page, search and filters afterwards (shared by both dialogs) -->
+                <th:block th:fragment="returnFields">
+                    <input type="hidden" name="page" th:value="${currentPage}">
+                    <input type="hidden" name="q" th:if="${!q.isEmpty()}" th:value="${q}">
+                    <input type="hidden" name="role" th:if="${!role.isEmpty()}" th:value="${role}">
+                    <input type="hidden" name="status" th:if="${!status.isEmpty()}" th:value="${status}">
+                </th:block>
 
                 <div class="am-dialog-actions">
                     <button type="button" class="am-button am-dialog-cancel">Cancel</button>
                     <button type="submit" class="am-button am-button-primary" disabled>Save role</button>
+                </div>
+            </form>
+        </dialog>
+
+        <!-- Suspend / unsuspend confirmation; account-management.js fills in the question and form action -->
+        <dialog id="suspend-dialog" class="am-dialog" aria-labelledby="suspend-question">
+            <form method="post">
+                <p class="am-dialog-question" id="suspend-question">Suspend this account?</p>
+                <input type="hidden" name="suspend" value="true">
+                <th:block th:replace="~{accountManagementView :: returnFields}"></th:block>
+
+                <div class="am-dialog-actions">
+                    <button type="button" class="am-button am-dialog-cancel">Cancel</button>
+                    <button type="submit" class="am-button am-button-primary">Suspend</button>
                 </div>
             </form>
         </dialog>

@@ -1,7 +1,7 @@
 package Server.WebPage;
 
 import Server.Model.DatabaseCommunicationContext;
-import Server.Model.DatabaseCommunicationContext.RoleChangeResult;
+import Server.Model.DatabaseCommunicationContext.AccountChangeResult;
 import Server.Model.UserAccount;
 import org.junit.jupiter.api.Test;
 import org.springframework.ui.ExtendedModelMap;
@@ -142,22 +142,27 @@ public class AccountManagementControllerTest {
 
         /** Same safeguards as UPDATE_ROLE_SQL: never the Superadmin, never the acting admin. */
         @Override
-        public RoleChangeResult updateUserRole(String actorUserId, String targetUserId, boolean admin) {
+        public AccountChangeResult updateUserRole(String actorUserId, String targetUserId, boolean admin) {
             roleChangeCalls++;
             lastActor = actorUserId;
             lastTarget = targetUserId;
             lastAdmin = admin;
             if (failRoleChange) {
-                return RoleChangeResult.ERROR;
+                return AccountChangeResult.ERROR;
             }
+            return setFlag("is_admin", actorUserId, targetUserId, admin);
+        }
+
+        /** In-memory stand-in for the guarded UPDATE: never the Superadmin, never the acting admin. */
+        private AccountChangeResult setFlag(String column, String actorUserId, String targetUserId, boolean value) {
             for (Map<String, Object> account : accounts) {
                 boolean superadmin = Boolean.TRUE.equals(account.get("is_superadmin"));
                 if (targetUserId.equals(account.get("user_id")) && !targetUserId.equals(actorUserId) && !superadmin) {
-                    account.put("is_admin", admin);
-                    return RoleChangeResult.CHANGED;
+                    account.put(column, value);
+                    return AccountChangeResult.CHANGED;
                 }
             }
-            return RoleChangeResult.REFUSED;
+            return AccountChangeResult.REFUSED;
         }
 
         @Override
@@ -514,7 +519,7 @@ public class AccountManagementControllerTest {
 
         new AccountManagementController(db).accounts("me", 1, null, null, null, model);
 
-        assertEquals(Set.of("admin2", "rider"), model.getAttribute("changeRoleAllowed"));
+        assertEquals(Set.of("admin2", "rider"), model.getAttribute("manageable"));
         assertEquals("me", model.getAttribute("currentUserId"));
     }
 

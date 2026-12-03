@@ -62,13 +62,13 @@ public class AccountManagementViewTest {
         }
         // Signed in as "me"; Change role is enabled for every row except the Super Admin and "me"
         variables.put("currentUserId", "me");
-        Set<String> changeRoleAllowed = new HashSet<>();
+        Set<String> manageable = new HashSet<>();
         for (UserAccount account : accounts) {
-            if (AccountManagementController.canChangeRole("me", account)) {
-                changeRoleAllowed.add(account.userId());
+            if (AccountManagementController.canManage("me", account)) {
+                manageable.add(account.userId());
             }
         }
-        variables.put("changeRoleAllowed", changeRoleAllowed);
+        variables.put("manageable", manageable);
         variables.put("matchingUsers", matching);
         variables.put("q", q);
         variables.put("role", role);
@@ -168,7 +168,6 @@ public class AccountManagementViewTest {
         assertTrue(html.contains("/icons/gavel.svg"));
         assertTrue(html.contains(">Suspend account<"));
         assertTrue(html.contains(">Unsuspend account<"));
-        assertTrue(html.contains("aria-disabled=\"true\""));
         assertFalse(html.contains("Not available yet"));
     }
 

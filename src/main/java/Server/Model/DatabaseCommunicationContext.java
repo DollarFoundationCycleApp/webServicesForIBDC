@@ -1475,9 +1475,9 @@ public class DatabaseCommunicationContext {
         }
     }
 
-    /** Outcome of a role change from the Account Management page. */
-    public enum RoleChangeResult {
-        /** The account now has the requested role. */
+    /** Outcome of a role change or suspension from the Account Management page. */
+    public enum AccountChangeResult {
+        /** The account now has the requested role or status. */
         CHANGED,
         /** Nothing changed: the account is missing, is the Superadmin, or is the acting admin's own. */
         REFUSED,
@@ -1493,21 +1493,53 @@ public class DatabaseCommunicationContext {
     static final String UPDATE_ROLE_SQL =
             "UPDATE users SET is_admin = ? WHERE user_id = ? AND user_id <> ? AND is_superadmin IS NULL";
 
+    /** Suspends or restores an account, with the same safeguards as {@link #UPDATE_ROLE_SQL}. */
+    static final String UPDATE_SUSPENDED_SQL =
+            "UPDATE users SET is_suspended = ? WHERE user_id = ? AND user_id <> ? AND is_superadmin IS NULL";
+
     /**
      * Grant or remove admin access for an account from the Account Management page.
-     *
-     * <p>The acting admin is published as {@code @actor_user_id} for the update, so the
-     * {@code log_user_changes} trigger records who made the change; that trigger also
-     * ends the account's sessions, so the new role applies at its next sign-in. The
-     * Superadmin and the acting admin's own account are never changed (see
-     * {@link #UPDATE_ROLE_SQL}); {@code protect_superadmin_update} guards the Superadmin too.</p>
+     * The {@code log_user_changes} trigger logs it and signs the account out, so the
+     * new role applies at its next sign-in.
      *
      * @param actorUserId id of the admin making the change
      * @param targetUserId id of the account to change
      * @param admin true to grant admin access, false to make the account a regular user
      * @return CHANGED, REFUSED when the safeguards matched no row, or ERROR
      */
-    public RoleChangeResult updateUserRole(String actorUserId, String targetUserId, boolean admin) {
+    public AccountChangeResult updateUserRole(String actorUserId, String targetUserId, boolean admin) {
+        return updateAccountFlag(UPDATE_ROLE_SQL, actorUserId, targetUserId, admin, "changing user role");
+    }
+
+    /**
+     * Suspend or restore an account from the Account Management page. A suspended
+     * account cannot sign in, and the {@code log_user_changes} trigger logs the change
+     * and ends the account's sessions when suspending.
+     *
+     * @param actorUserId id of the admin making the change
+     * @param targetUserId id of the account to change
+     * @param suspended true to suspend, false to restore access
+     * @return CHANGED, REFUSED when the safeguards matched no row, or ERROR
+     */
+    public AccountChangeResult updateUserSuspended(String actorUserId, String targetUserId, boolean suspended) {
+        return updateAccountFlag(UPDATE_SUSPENDED_SQL, actorUserId, targetUserId, suspended, "suspending user");
+    }
+
+    /**
+     * Run one of the account updates above with the acting admin published as
+     * {@code @actor_user_id}, so the {@code log_user_changes} trigger records who made
+     * the change. The Superadmin and the acting admin's own account never match the
+     * update; {@code protect_superadmin_update} guards the Superadmin as well.
+     *
+     * @param sql update taking (flag, target id, actor id)
+     * @param actorUserId id of the admin making the change
+     * @param targetUserId id of the account to change
+     * @param value new value of the flag
+     * @param description what is being done, for the error log
+     * @return CHANGED, REFUSED when no row matched, or ERROR
+     */
+    private AccountChangeResult updateAccountFlag(String sql, String actorUserId, String targetUserId,
+                                                  boolean value, String description) {
         String setActor = "SET @actor_user_id = ?";
         String clearActor = "SET @actor_user_id = NULL";
 
@@ -1518,14 +1550,14 @@ public class DatabaseCommunicationContext {
             }
 
             try {
-                try (PreparedStatement ps = conn.prepareStatement(UPDATE_ROLE_SQL)) {
-                    ps.setBoolean(1, admin);
+                try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                    ps.setBoolean(1, value);
                     ps.setString(2, targetUserId);
                     ps.setString(3, actorUserId);
                     if (ps.executeUpdate() > 0) {
-                        return RoleChangeResult.CHANGED;
+                        return AccountChangeResult.CHANGED;
                     }
-                    return RoleChangeResult.REFUSED;
+                    return AccountChangeResult.REFUSED;
                 }
             } finally {
                 try (Statement st = conn.createStatement()) {
@@ -1533,8 +1565,8 @@ public class DatabaseCommunicationContext {
                 }
             }
         } catch (SQLException e) {
-            System.err.println("Error changing user role: " + e.getMessage());
-            return RoleChangeResult.ERROR;
+            System.err.println("Error " + description + ": " + e.getMessage());
+            return AccountChangeResult.ERROR;
         }
     }
 

@@ -31,8 +31,8 @@ import Server.Model.UserAccount;
  *
  * <p>Kept separate from {@link WebController} so existing pages are untouched.
  * The list is sorted by name A to Z and supports search and role/status filters.
- * Admins can change other accounts between User and Admin; suspending is not
- * implemented yet.</p>
+ * Admins can change other accounts between User and Admin, and suspend or restore
+ * them; the Super Admin and the admin's own account are never changed.</p>
  */
 @Controller
 public class AccountManagementController {
@@ -143,17 +143,17 @@ public class AccountManagementController {
             }
         }
 
-        // Rows whose Change role item is enabled; the rest show it disabled with the reason
-        Set<String> changeRoleAllowed = new HashSet<>();
+        // Rows whose actions are enabled; the rest show them disabled with the reason
+        Set<String> manageable = new HashSet<>();
         for (UserAccount account : accounts) {
-            if (canChangeRole(user.userId(), account)) {
-                changeRoleAllowed.add(account.userId());
+            if (canManage(user.userId(), account)) {
+                manageable.add(account.userId());
             }
         }
 
         model.addAttribute("accounts", accounts);
         model.addAttribute("currentUserId", user.userId());
-        model.addAttribute("changeRoleAllowed", changeRoleAllowed);
+        model.addAttribute("manageable", manageable);
         model.addAttribute("loadError", loadError);
         model.addAttribute("totalUsers", totalUsers);
         model.addAttribute("matchingUsers", matchingUsers);
@@ -209,11 +209,11 @@ public class AccountManagementController {
         } else if (userId.equals(user.userId())) {
             result = "role-self";
         } else {
-            DatabaseCommunicationContext.RoleChangeResult change =
+            DatabaseCommunicationContext.AccountChangeResult change =
                     db.updateUserRole(user.userId(), userId, assignedRole.equals("admin"));
-            if (change == DatabaseCommunicationContext.RoleChangeResult.CHANGED) {
+            if (change == DatabaseCommunicationContext.AccountChangeResult.CHANGED) {
                 result = "role-updated";
-            } else if (change == DatabaseCommunicationContext.RoleChangeResult.REFUSED) {
+            } else if (change == DatabaseCommunicationContext.AccountChangeResult.REFUSED) {
                 result = "role-refused";
             } else {
                 result = "role-error";
@@ -225,15 +225,72 @@ public class AccountManagementController {
     }
 
     /**
-     * Whether Change role is offered for an account in the list: never for the
-     * Super Admin, and never for the signed-in admin's own account. The server
-     * enforces the same rules when the change is submitted.
+     * Suspend an account, or restore a suspended one, then return to the same list
+     * page with a result message. Admin-only; an admin cannot suspend themselves, and
+     * the Super Admin can never be suspended (enforced in the database update). A
+     * suspended account cannot sign in and is signed out everywhere.
+     *
+     * @param session session cookie of the acting admin
+     * @param userId account to change
+     * @param suspend "true" to suspend, "false" to restore access
+     * @param page list page to return to
+     * @param q search to return to
+     * @param role role filter to return to
+     * @param status status filter to return to
+     * @return a redirect to the list, or to login / My Incidents for non-admins
+     */
+    @PostMapping("/accounts/{userId}/suspension")
+    public String changeSuspension(@CookieValue(value = "SESSION", required = false) String session,
+                                   @PathVariable String userId,
+                                   @RequestParam(required = false) String suspend,
+                                   @RequestParam(defaultValue = "1") int page,
+                                   @RequestParam(required = false) String q,
+                                   @RequestParam(required = false) String role,
+                                   @RequestParam(required = false) String status) {
+        AuthenticationController.Session user = AuthenticationController.getSession(db, session);
+        if (user == null) {
+            return "redirect:/login";
+        }
+        if (!user.isAdmin()) {
+            return "redirect:/incident";
+        }
+
+        String result;
+        if (!"true".equals(suspend) && !"false".equals(suspend)) {
+            result = "suspend-invalid";
+        } else if (userId.equals(user.userId())) {
+            result = "suspend-self";
+        } else {
+            boolean suspending = "true".equals(suspend);
+            DatabaseCommunicationContext.AccountChangeResult change =
+                    db.updateUserSuspended(user.userId(), userId, suspending);
+            if (change == DatabaseCommunicationContext.AccountChangeResult.CHANGED) {
+                if (suspending) {
+                    result = "suspended";
+                } else {
+                    result = "unsuspended";
+                }
+            } else if (change == DatabaseCommunicationContext.AccountChangeResult.REFUSED) {
+                result = "suspend-refused";
+            } else {
+                result = "suspend-error";
+            }
+        }
+
+        String back = accountsUrl(Math.max(page, 1), cleanQuery(q), allowed(role, ROLES), allowed(status, STATUSES));
+        return "redirect:" + back + "&result=" + result;
+    }
+
+    /**
+     * Whether Change role and Suspend are offered for an account in the list: never
+     * for the Super Admin, and never for the signed-in admin's own account. The
+     * server enforces the same rules when a change is submitted.
      *
      * @param currentUserId id of the signed-in admin
      * @param account account in the row
-     * @return true when the row's Change role item is enabled
+     * @return true when the row's actions are enabled
      */
-    public static boolean canChangeRole(String currentUserId, UserAccount account) {
+    public static boolean canManage(String currentUserId, UserAccount account) {
         return !account.superadmin() && !account.userId().equals(currentUserId);
     }
 

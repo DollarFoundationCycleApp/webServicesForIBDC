@@ -256,6 +256,11 @@
     background-color: rgba(0, 0, 0, 0.3);
 }
 
+.account-management .am-dialog-question {
+    margin-bottom: 16px;
+    font-size: 0.9rem;
+}
+
 .account-management .am-role-options {
     display: flex;
     flex-direction: column;

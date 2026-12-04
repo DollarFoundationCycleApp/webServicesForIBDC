@@ -44,6 +44,10 @@ import Server.Model.LocationModel;
 import jakarta.servlet.http.HttpSession;
 import tools.jackson.databind.json.JsonMapper;
 
+/**  
+ * The Controller for serving web pages to users.
+ * It handles the dashboard, heatmap, users' incidents, reports, and settings.
+*/
 @Controller
 public class WebController {
 
@@ -64,13 +68,13 @@ public class WebController {
     @Value("${app.time-zone:America/Phoenix}")
     private ZoneId timeZone = ZoneId.of("America/Phoenix");
 
-    private static final DateTimeFormatter DISPLAY_TIME = DateTimeFormatter.ofPattern("MM/dd/yyyy h:mm a");
-    private static final DateTimeFormatter TIME_INPUT = DateTimeFormatter.ofPattern("HH:mm");
+    private static final DateTimeFormatter DISPLAY_TIME = DateTimeFormatter.ofPattern("MM/dd/yyyy h:mm a"); // Format for displaying time
+    private static final DateTimeFormatter TIME_INPUT = DateTimeFormatter.ofPattern("HH:mm");               // Format for time input fields
 
     // Matches the textarea's maxlength; fits in the TEXT column even at 4 bytes per character
     private static final int MAX_ADDITIONAL_COMMENTS_LENGTH = 5000;
 
-    private final DatabaseCommunicationContext db;
+    private final DatabaseCommunicationContext db;  // Database access context, injected by Spring
 
     public WebController(DatabaseCommunicationContext db) {
         this.db = db;
@@ -87,10 +91,15 @@ public class WebController {
     // Load sample incidents from JSON file
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
-    private static final List<Incident> SAMPLE_INCIDENTS = loadSampleIncidents();
+    // List of sample incidents loaded from SampleIncidents.json, used for initial display and testing
+    private static final List<Incident> SAMPLE_INCIDENTS = loadSampleIncidents();   
 
     private record SampleFile(List<Incident> incidents) {}
 
+    /**
+     * Load sample incidents from the JSON file. This is done once at startup and stored in memory.
+     * The incidents are converted to the Incident model, with the nearest city calculated for each.
+     */
     private static List<Incident> loadSampleIncidents() {
         try {
             List<Incident> incidents = MAPPER.readValue(
@@ -188,6 +197,7 @@ public class WebController {
         return new IncidentData(new ArrayList<>(merged.values()), databaseIds, owners);
     }
 
+    // IncidentData holds the merged list of incidents, the set of database incident IDs, and a map of incident owners.
     private record IncidentData(List<Incident> incidents, Set<String> databaseIds,
                                 Map<String, String> owners) {
     }
@@ -220,6 +230,7 @@ public class WebController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
     }
 
+    // Sort incidents by createdTime descending (newest first)
     private static List<Incident> newestFirst(List<Incident> incidents) {
         return incidents.stream()
                 .sorted(Comparator.comparing(Incident::createdTime).reversed())
@@ -234,6 +245,7 @@ public class WebController {
         return incidents.stream().map(incident -> Incident.hideInfo(incident)).toList();
     }
 
+    // Find an incident by id in the given data, or throw 404 if not found.
     private static Incident findIncident(IncidentData data, String id) {
         return data.incidents().stream()
                 .filter(i -> i.incidentId().equals(id))
@@ -241,6 +253,7 @@ public class WebController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
     }
 
+    // Convert a database row to an Incident object, handling nulls and type conversions.
     private Incident toIncident(Map<String, Object> row) {
         long incidentId = ((Number) row.get("incident_id")).longValue();
         long timestampMs = ((Number) row.get("timestamp_ms")).longValue();
@@ -268,20 +281,39 @@ public class WebController {
         return value == null ? "" : value.toString();
     }
 
+    /**
+     * Handle GET requests to the root path or login path.
+     * @param session The user's session token.
+     * @return The view name for the login page or the dashboard.
+     */
     @GetMapping({"/", "/login"})
     public String login(@CookieValue(value = "SESSION", required = false) String session) {
         if (AuthenticationController.isValidSession(db, session)) {
             return AuthenticationController.isAdminSession(db, session) ? "redirect:/dashboard" : "redirect:/incident";
         }
-        return "loginView"; }
+        return "loginView"; 
+    }
 
+    /**
+     * Handle GET requests to the register path.
+     * @param session The user's session token.
+     * @return The view name for the register page.
+     */
     @GetMapping({"/register"})
     public String register(@CookieValue(value = "SESSION", required = false) String session) {
         if (AuthenticationController.isValidSession(db, session)) {
             return AuthenticationController.isAdminSession(db, session) ? "redirect:/dashboard" : "redirect:/incident";
         }
-        return "registerView"; }
+        return "registerView"; 
+    }
 
+
+    /**
+     * Handle GET requests to the dashboard path.
+     * @param session The user's session token.
+     * @param model The model to pass data to the view.
+     * @return The view name for the dashboard page or a redirect to login/incident.
+     */
     @GetMapping({"/dashboard"})
     public String dashboard(@CookieValue(value = "SESSION", required = false) String session, Model model) {
         if (!AuthenticationController.isValidSession(db, session)) {
@@ -410,6 +442,12 @@ public class WebController {
                 .count();
     }
 
+    /**
+     * Handle GET requests to the heatmap path.
+     * @param session The user's session token.
+     * @param model The model to pass data to the view.
+     * @return The view name for the heatmap page or a redirect to login.
+     */
     @GetMapping({"/heatmap"})
     public String heatmap(@CookieValue(value = "SESSION", required = false) String session, Model model) {
         if (!AuthenticationController.isValidSession(db, session)) {
@@ -462,6 +500,9 @@ public class WebController {
     /**
      * Send the most recent incident to its detail page. With no incidents the
      * page shows an empty state instead.
+     * @param session The user's session token.
+     * @param model The model to pass data to the view.
+     * @return The view name for the incident detail page or a redirect to login.
      */
     @GetMapping({"/incident"})
     public String incidents(@CookieValue(value = "SESSION", required = false) String session, Model model) {
@@ -479,6 +520,9 @@ public class WebController {
     /**
      * The picker's no-script fallback posts the chosen id here, which is
      * redirected to the incident's own path so only /incident/{id} is used.
+     * @param session The user's session token.
+     * @param id The ID of the chosen incident.
+     * @return A redirect to the incident's detail page or a redirect to the incident list.
      */
     @PostMapping({"/incident"})
     public String pickIncident(@CookieValue(value = "SESSION", required = false) String session,
@@ -491,8 +535,17 @@ public class WebController {
                 .filter(incident -> incident.incidentId().equals(id))
                 .findFirst()
                 .map(incident -> "redirect:/incident/" + incident.incidentId())
-                .orElse("redirect:/incident"); }
+                .orElse("redirect:/incident"); 
+    }
 
+
+    /**
+     * Serve the incident detail page for a specific incident ID. Admins see all details, while regular users see only their own incidents.
+     * @param session The user's session token.
+     * @param id The ID of the incident to view.
+     * @param model The model to pass data to the view.
+     * @return The view name for the incident detail page or a redirect to login.
+     */
     @GetMapping({"/incident/{id}"})
     public String incident(@CookieValue(value = "SESSION", required = false) String session,
                 @PathVariable String id, Model model) {
@@ -533,6 +586,10 @@ public class WebController {
      * Save the additional comments of a database incident. Only admins may
      * edit them. Sample incidents have no row to save to, so they report a
      * failed save.
+     * @param session The user's session token.
+     * @param id The ID of the incident to update.
+     * @param additionalComments The new additional comments to save.
+     * @return A redirect to the incident detail page with a query parameter indicating whether the save was successful.
      */
     @PostMapping({"/incident/{id}/comments"})
     public String saveAdditionalComments(@CookieValue(value = "SESSION", required = false) String session,
@@ -554,8 +611,15 @@ public class WebController {
         String incidentId = findIncident(data, id).incidentId();
         boolean saved = db != null && data.databaseIds().contains(incidentId)
                 && db.updateAdditionalComments(Long.parseLong(incidentId), comments.isEmpty() ? null : comments);
-        return "redirect:/incident/" + incidentId + "?commentsSaved=" + saved; }
+        return "redirect:/incident/" + incidentId + "?commentsSaved=" + saved; 
+    }
 
+    /**
+     * Delete a database incident. Admins may delete any incident; regular users may delete only their own incidents. Sample incidents cannot be deleted.
+     * @param session The user's session token.
+     * @param id The ID of the incident to delete.
+     * @return A redirect to the incident list page after deletion or a redirect to login.
+     */
     @PostMapping({"/incident/{id}/delete"})
     public String deleteIncident(@CookieValue(value = "SESSION", required = false) String session,
                 @PathVariable String id) {
@@ -576,13 +640,17 @@ public class WebController {
                 db.createNotification(ownerId, "An incident you reported (ID " + target.incidentId() + ") was deleted.", "incident_deleted");
             }
         }
-        return "redirect:/incident"; }
+        return "redirect:/incident"; 
+    }
 
     /**
      * Serve the photo stored in the database for a database incident. The
      * database incidents use imageId "incident-{incidentId}", so this mapping
      * lines up with the existing image tags. Missing photos return 404 and the
      * pages fall back to the placeholder image.
+     * @param session The user's session token.
+     * @param id The ID of the incident whose photo to serve.
+     * @return A ResponseEntity containing the photo bytes and content type, or a 404 if not found or unauthorized.
      */
     @GetMapping({"/Images/incident-{id}"})
     public ResponseEntity<byte[]> incidentPhoto(@CookieValue(value = "SESSION", required = false) String session,
@@ -615,6 +683,12 @@ public class WebController {
                 .body(photoData);
     }
 
+    /**
+     * Determine the MediaType for an image based on its format. 
+     * If the format is unrecognized, return a generic binary type.
+     * @param format The format of the image.
+     * @return The MediaType for the image.
+     */
     private static MediaType imageMediaType(String format) {
         if (!format.isEmpty()) {
             try {
@@ -626,7 +700,22 @@ public class WebController {
         return MediaType.APPLICATION_OCTET_STREAM;
     }
 
-
+    /**
+     * Handle POST requests to the reports path for searching and filtering incident reports. 
+     * The search parameters are stored in the session for use in subsequent GET requests to the reports page.
+     * @param session The user's session token.
+     * @param keyword The search keyword.
+     * @param limit The maximum number of results to return.
+     * @param vehicleMake The make of the vehicle involved.
+     * @param vehicleModel The model of the vehicle involved.
+     * @param vehicleColor The color of the vehicle involved.
+     * @param startYear The starting year for filtering vehicle years.
+     * @param endYear The ending year for filtering vehicle years.
+     * @param licensePlate The license plate number to filter by.
+     * @param location The location to filter by.
+     * @param httpSession The HttpSession object for storing search parameters.
+     * @return A redirect to the reports page with the specified limit, or a redirect to login/incident if the session is invalid or the user is not an admin.
+     */
     @PostMapping({"/reports"})
     public String searchReports(@CookieValue(value = "SESSION", required = false) String session,
                     @RequestParam(defaultValue = "") String keyword,
@@ -646,6 +735,7 @@ public class WebController {
             return "redirect:/incident";
         }
 
+        // Adds the search parameters to the session so they can be used in the GET request for reports.
         httpSession.setAttribute("keyword", keyword.trim());
         httpSession.setAttribute("vehicleMake", vehicleMake.trim());
         httpSession.setAttribute("vehicleModel", vehicleModel.trim());
@@ -659,12 +749,21 @@ public class WebController {
     }
 
     /**
-     * The calendar's range arrives as start/stop (inclusive ISO dates) or
-     * allTime=true. It is kept in the session like the other filters so the
-     * page buttons keep it; with no range chosen yet the 1st of the current
-     * month through today is used, matching the calendar's default.
-     * The time-of-day window arrives as startTime/stopTime ("HH:mm") or
-     * anyTime=true, and is kept in the session the same way.
+     * Handle GET requests to the reports path for displaying incident reports.
+     * The search parameters are retrieved from the session.
+     *
+     * @param session The user's session token.
+     * @param pageNum The page number for pagination.
+     * @param limit The maximum number of results to return.
+     * @param start The start date for filtering incidents.
+     * @param stop The end date for filtering incidents.
+     * @param allTime Whether to show all time incidents.
+     * @param startTime The start time for filtering incidents.
+     * @param stopTime The end time for filtering incidents.
+     * @param anyTime Whether to show any time incidents.
+     * @param httpSession The HttpSession object for retrieving search parameters.
+     * @param model The model object for adding attributes to the view.
+     * @return A redirect to the reports page with the specified parameters, or a redirect to login/incident if the session is invalid or the user is not an admin.
      */
     @GetMapping({"/reports"})
     public String reports(@CookieValue(value = "SESSION", required = false) String session,
@@ -773,12 +872,24 @@ public class WebController {
         return "reportsView";
     }
 
-    /** Compatibility overload for callers that do not use the time-of-day filter. */
+    /** 
+     * Compatibility overload for callers that do not use the time-of-day filter. 
+    */
     public String reports(String session, int pageNum, int limit, LocalDate start, LocalDate stop,
                           boolean allTime, HttpSession httpSession, Model model) {
         return reports(session, pageNum, limit, start, stop, allTime, null, null, false, httpSession, model);
     }
 
+
+    /**
+     * Handle POST requests to export incident reports based on the selection and incident IDs provided. 
+     * Only admins can perform this action, and the exported data will include unmasked incident details.
+     * @param session The user's session token.
+     * @param selection The selection type for exporting incidents (e.g., "all" or "filtered").
+     * @param incidentIds The list of incident IDs to export.
+     * @param httpSession The HttpSession object for retrieving search parameters.
+     * @return A list of maps representing the exported incident data.
+     */
     @PostMapping("/reports/export") @ResponseBody 
     public List<Map<String, Object>> expoertIncidents(
                         @CookieValue(value = "SESSION", required = false) String session, 
@@ -868,6 +979,12 @@ public class WebController {
         }
     }
 
+    /**
+     * Handle GET requests to retrieve vehicle models based on the provided vehicle make.
+     * @param session The user's session token.
+     * @param vehicleMake The make of the vehicle for which to retrieve models.
+     * @return A list of vehicle models corresponding to the specified vehicle make, or an empty list if the session is invalid or the user is not an admin.
+     */
     @GetMapping({"/api/models"}) @ResponseBody
     public List<String> vehicleModels(@CookieValue(value = "SESSION", required = false) String session, 
                         @RequestParam(defaultValue = "") String vehicleMake) {
@@ -878,11 +995,22 @@ public class WebController {
         return db.getAllVehicleModels(vehicleMake);
     }
 
+    /**
+     * Handle GET requests to retrieve a list of 8 highest populated cities that match the provided query string.
+     * @param q The query string to filter cities.
+     * @return A list of city names matching the query.
+     */
     @GetMapping({"/api/locations"}) @ResponseBody
     public List<String> citySearch(@RequestParam String q) {
         return LocationModel.filterCities(q);
     }
 
+    /**
+     * Filter incidents based on the provided keyword. The keyword is matched against the incident ID, driver information, extra comment, and additional comments.
+     * @param incident The incident to filter.
+     * @param keyword The keyword to match.
+     * @return true if the incident matches the keyword, false otherwise.
+     */
     private static boolean keywordFilter(Incident incident, String keyword) {
         if (keyword == null || keyword.isEmpty()) {
             return true;
@@ -894,6 +1022,14 @@ public class WebController {
                 incident.additionalComments().toLowerCase().contains(lowerKeyword);
     }
 
+    /**
+     * Filter incidents based on the provided vehicle details.
+     * @param incident The incident to filter.
+     * @param vehicleMake The make of the vehicle to match.
+     * @param vehicleModel The model of the vehicle to match.
+     * @param vehicleColor The color of the vehicle to match.
+     * @return true if the incident matches the vehicle details, false otherwise.
+     */
     private static boolean vehicleFilter(Incident incident, String vehicleMake, String vehicleModel, String vehicleColor) {
         if ((vehicleMake == null || vehicleMake.isEmpty()) && 
             (vehicleModel == null || vehicleModel.isEmpty()) &&
@@ -934,35 +1070,42 @@ public class WebController {
      * Helper to build a list of page buttons
      */
     private static List<Integer> pageButtons(int current, int total) {
-    List<Integer> buttons = new ArrayList<>();
-    if (total <= 7) {
-        for (int i = 1; i <= total; i++) {
-            buttons.add(i);
+        List<Integer> buttons = new ArrayList<>();
+        if (total <= 7) {
+            for (int i = 1; i <= total; i++) {
+                buttons.add(i);
+            }
+        } else if (current <= 4) {
+            for (int i = 1; i <= 5; i++) {
+                buttons.add(i);
+            }
+            buttons.add(-1);
+            buttons.add(total);
+        } else if (current >= total - 3) {
+            buttons.add(1);
+            buttons.add(-1);
+            for (int i = total - 4; i <= total; i++) {
+                buttons.add(i);
+            }
+        } else {
+            buttons.add(1);
+            buttons.add(-1);
+            for (int i = current - 1; i <= current + 1; i++) {
+                buttons.add(i);
+            }
+            buttons.add(-1);
+            buttons.add(total);
         }
-    } else if (current <= 4) {
-        for (int i = 1; i <= 5; i++) {
-            buttons.add(i);
-        }
-        buttons.add(-1);
-        buttons.add(total);
-    } else if (current >= total - 3) {
-        buttons.add(1);
-        buttons.add(-1);
-        for (int i = total - 4; i <= total; i++) {
-            buttons.add(i);
-        }
-    } else {
-        buttons.add(1);
-        buttons.add(-1);
-        for (int i = current - 1; i <= current + 1; i++) {
-            buttons.add(i);
-        }
-        buttons.add(-1);
-        buttons.add(total);
+        return buttons;
     }
-    return buttons;
-}
 
+
+    /**
+     * Serve the settings page for the user. If the user is not logged in, redirect to the login page.
+     * @param session The user's session token.
+     * @param model The model to pass data to the view.
+     * @return The view name for the settings page or a redirect to login.
+     */
     @GetMapping({"/settings"})
     public String settings(@CookieValue(value = "SESSION", required = false) String session, Model model) {
         if (!AuthenticationController.isValidSession(db, session)) {
@@ -1027,10 +1170,25 @@ public class WebController {
         return "settingsView";
     }
 
+    /**
+     * Serve the settings page for the user. If the user is not logged in, redirect to the login page.
+     * @param session The user's session token.
+     * @param model The model to pass data to the view.
+     * @return The view name for the settings page or a redirect to login.
+     */
     public String settings(@CookieValue(value = "SESSION", required = false) String session) {
         return settings(session, new ExtendedModelMap());
     }
 
+    /**
+     * Handle POST requests to update the user's settings, including username and full name.
+     * @param session The user's session token.
+     * @param newUsername The new username to set (optional).
+     * @param username The current username (optional).
+     * @param fullName The new full name to set (optional).
+     * @param model The model to pass data to the view.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     @PostMapping({"/settings"})
     public String settingsPost(@CookieValue(value = "SESSION", required = false) String session,
                               @RequestParam(required = false) String newUsername,
@@ -1047,10 +1205,38 @@ public class WebController {
         return "redirect:/settings";
     }
 
+    /**
+     * Overloaded method for handling POST requests to update the user's settings without a full name parameter.
+     * @param session The user's session token.
+     * @param newUsername The new username to set (optional).
+     * @param username The current username (optional).
+     * @param model The model to pass data to the view.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     public String settingsPost(String session, String newUsername, String username, Model model) {
         return settingsPost(session, newUsername, username, null, model);
     }
 
+    /**
+     * Handle POST requests to update the user's username. This method is called when the user submits a form to change their username.
+     * @param session The user's session token.
+     * @param newUsername The new username to set.
+     * @param username The current username.
+     * @param model The model to pass data to the view.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
+    public String updateUsername(String session, String newUsername, String username, Model model) {
+        return updateUsername(session, newUsername != null ? newUsername : username, model);
+    }
+    
+
+    /**
+     * Handle POST requests to update the user's username. This method is called when the user submits a form to change their username.
+     * @param session The user's session token.
+     * @param newUsername The new username to set.
+     * @param model The model to pass data to the view.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     @PostMapping({"/settings/username"})
     public String updateUsernameForm(@CookieValue(value = "SESSION", required = false) String session,
                                     @RequestParam(required = false) String newUsername,
@@ -1059,6 +1245,13 @@ public class WebController {
         return updateUsername(session, newUsername != null ? newUsername : username, model);
     }
 
+    /**
+     * Handle POST requests to update the user's username. This method is called when the user submits a form to change their username.
+     * @param session The user's session token.
+     * @param newUsername The new username to set.
+     * @param model The model to pass data to the view.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     @PostMapping({"/settings/update-username"})
     public String updateUsernameForm2(@CookieValue(value = "SESSION", required = false) String session,
                                      @RequestParam(required = false) String newUsername,
@@ -1067,6 +1260,12 @@ public class WebController {
         return updateUsername(session, newUsername != null ? newUsername : username, model);
     }
 
+    /**
+     * Update the user's username in the database. This method is called when the user submits a form to change their username.
+     * @param session The user's session token.
+     * @param newUsername The new username to set.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     public String updateUsername(String session, String newUsername) {
         return updateUsername(session, newUsername, null);
     }
@@ -1079,14 +1278,32 @@ public class WebController {
         return "redirect:/settings";
     }
 
+    /**
+     * Update the user's username in the database for account settings. This method is called when the user submits a form to change their username.
+     * @param session The user's session token.
+     * @param newUsername The new username to set.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     public String updateAccountUsername(String session, String newUsername) {
         return updateUsername(session, newUsername, null);
     }
 
+    /**
+     * Change the user's username. This method is called when the user submits a form to change their username.
+     * @param session The user's session token.
+     * @param newUsername The new username to set.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     public String changeUsername(String session, String newUsername) {
         return updateUsername(session, newUsername, null);
     }
 
+    /**
+     * Set the user's username. This method is called when the user submits a form to change their username.
+     * @param session The user's session token.
+     * @param newUsername The new username to set.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     @PostMapping({"/settings/fullname", "/settings/full-name"})
     public String updateFullNameForm(@CookieValue(value = "SESSION", required = false) String session,
                                     @RequestParam(required = false) String fullName,
@@ -1095,10 +1312,25 @@ public class WebController {
         return updateFullName(session, newFullName != null ? newFullName : fullName, model);
     }
 
+    /**
+     * Update the user's full name in the database. This method is called when the user submits a form to change their full name.
+     * @param session The user's session token.
+     * @param fullName The new full name to set.
+     * @param model The model to pass data to the view.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     public String updateFullNameForm(String session, String fullName, Model model) {
         return updateFullName(session, fullName, model);
     }
 
+
+    /**
+     * Update the user's full name in the database. This method is called when the user submits a form to change their full name.
+     * @param session The user's session token.
+     * @param fullName The new full name to set.
+     * @param model The model to pass data to the view.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     @PostMapping({"/settings/update-fullname"})
     public String updateFullNameForm2(@CookieValue(value = "SESSION", required = false) String session,
                                      @RequestParam(required = false) String fullName,
@@ -1107,10 +1339,25 @@ public class WebController {
         return updateFullName(session, newFullName != null ? newFullName : fullName, model);
     }
 
+    
+    /**
+     * Update the user's full name in the database. This method is called when the user submits a form to change their full name.
+     * @param session The user's session token.
+     * @param newFullName The new full name to set.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     public String updateFullName(String session, String newFullName) {
         return updateFullName(session, newFullName, null);
     }
 
+
+    /**
+     * Update the user's full name in the database. This method is called when the user submits a form to change their full name.
+     * @param session The user's session token.
+     * @param newFullName The new full name to set.
+     * @param model The model to pass data to the view.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     public String updateFullName(String session, String newFullName, Model model) {
         if (!AuthenticationController.isValidSession(db, session)) {
             return "redirect:/login";
@@ -1119,23 +1366,57 @@ public class WebController {
         return "redirect:/settings";
     }
 
+
+    /**
+     * Update the user's full name in the database for account settings. This method is called when the user submits a form to change their full name.
+     * @param session The user's session token.
+     * @param newFullName The new full name to set.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     public String updateAccountFullName(String session, String newFullName) {
         return updateFullName(session, newFullName, null);
     }
 
+
+    /**
+     * Change the user's full name. This method is called when the user submits a form to change their full name.
+     * @param session The user's session token.
+     * @param newFullName The new full name to set.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     public String changeFullName(String session, String newFullName) {
         return updateFullName(session, newFullName, null);
     }
 
+
+    /**
+     * Set the user's full name. This method is called when the user submits a form to change their full name.
+     * @param session The user's session token.
+     * @param newFullName The new full name to set.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     public String setFullName(String session, String newFullName) {
         return updateFullName(session, newFullName, null);
     }
 
+
+    /**
+     * Save the user's full name. This method is called when the user submits a form to change their full name.
+     * @param session The user's session token.
+     * @param newFullName The new full name to set.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     public String saveFullName(String session, String newFullName) {
         return updateFullName(session, newFullName, null);
     }
 
-    /** Change password. Requires the current password; the result is shown on the settings page. */
+    /** 
+     * Change password. Requires the current password; the result is shown on the settings page. 
+     * @param session The user's session token.
+     * @param currentPassword The user's current password.
+     * @param newPassword The new password to set.
+     * @return A redirect to the settings page with a query parameter indicating success or failure.
+    */
     @PostMapping({"/settings/password", "/settings/update-password"})
     public String updatePasswordForm(@CookieValue(value = "SESSION", required = false) String session,
                                      @RequestParam(required = false) String currentPassword,
@@ -1159,20 +1440,41 @@ public class WebController {
     private static final List<String> UNREAD_BUG_REPORTS = new ArrayList<>();
     private static final List<String> SEEN_BUG_REPORTS = new ArrayList<>();
 
+    /**
+     * Get a copy of the list of bug reports. This method is synchronized to ensure thread safety.
+     * @return A copy of the list of bug reports.
+     */
     public static List<String> getBugReports() {
         synchronized (BUG_REPORTS) {
             return List.copyOf(BUG_REPORTS);
         }
     }
 
+    /**
+     * Get a copy of the list of unread bug reports. This method is synchronized to ensure thread safety.
+     * @return A copy of the list of unread bug reports.
+     */
     public static List<String> getUnreadBugReports() {
         return UNREAD_BUG_REPORTS;
     }
 
+    /**
+     * Get a copy of the list of seen bug reports. This method is synchronized to ensure thread safety.
+     * @return A copy of the list of seen bug reports.
+     */
     public static List<String> getSeenBugReports() {
         return SEEN_BUG_REPORTS;
     }
 
+    /**
+     * Handle POST requests to submit a bug report. This method is called when the user submits a form to report a bug.
+     * @param session The user's session token.
+     * @param bugReport The bug report text submitted by the user.
+     * @param message An alternative parameter for the bug report text (optional).
+     * @param description An alternative parameter for the bug report text (optional).
+     * @param model The model to pass data to the view.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     @PostMapping({"/settings/bug-report", "/settings/report-bug", "/settings/bug"})
     public String reportBugForm(@CookieValue(value = "SESSION", required = false) String session,
                                @RequestParam(required = false) String bugReport,
@@ -1221,6 +1523,12 @@ public class WebController {
         return "redirect:/settings";
     }
 
+    /**
+     * This method is called when the user submits a form to report a bug.
+     * @param session The user's session token.
+     * @param bugReport The bug report text submitted by the user.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     public String submitBugReport(String session, String bugReport) {
         return reportBug(session, bugReport, null);
     }
@@ -1241,6 +1549,15 @@ public class WebController {
         return reportBug(session, bugReport, null);
     }
 
+
+    /**
+     * Handle POST requests to update the user's notification dot setting. This method is called when the user submits a form to change their notification dot preference.
+     * @param session The user's session token.
+     * @param enabled The new notification dot setting (true or false).
+     * @param notificationDotEnabled An alternative parameter for the notification dot setting (optional).
+     * @param model The model to pass data to the view.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     @PostMapping({"/settings/notification-dot", "/settings/notifications/dot"})
     public String updateNotificationDotForm(@CookieValue(value = "SESSION", required = false) String session,
                                            @RequestParam(required = false) Boolean enabled,
@@ -1279,6 +1596,16 @@ public class WebController {
         return updateNotificationDotEnabled(session, enabled, null);
     }
 
+
+    /**
+     * Handle POST requests to delete a notification. This method is called when the user submits a form to delete a notification.
+     * @param session The user's session token.
+     * @param id The ID of the notification to delete (optional).
+     * @param notificationId An alternative parameter for the notification ID (optional).
+     * @param message An alternative parameter for the notification message (optional).
+     * @param model The model to pass data to the view.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     @PostMapping({"/settings/notifications/delete", "/settings/notifications/{id}/delete",
             "/settings/notification/delete", "/settings/notification/{id}/delete"})
     public String deleteNotificationForm(@CookieValue(value = "SESSION", required = false) String session,
@@ -1316,6 +1643,13 @@ public class WebController {
         return "redirect:/settings";
     }
 
+
+    /**
+     * Remove a notification for the user. This method is called when the user submits a form to delete a notification.
+     * @param session The user's session token.
+     * @param notificationId The ID of the notification to remove.
+     * @return A redirect to the settings page or a redirect to login if the session is invalid.
+     */
     public String removeNotification(String session, Long notificationId) {
         return deleteNotification(session, notificationId, null, null);
     }

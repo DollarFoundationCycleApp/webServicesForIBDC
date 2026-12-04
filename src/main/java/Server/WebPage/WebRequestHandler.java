@@ -18,15 +18,21 @@ import Server.Model.DatabaseCommunicationContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 
-// Handles the different request endpoints from the web
+// Handles the different api request endpoints from the web
 @RestController
 public class WebRequestHandler {
-    private final DatabaseCommunicationContext db;
+    private final DatabaseCommunicationContext db; // Database communication context for handling database operations
 
     public WebRequestHandler(DatabaseCommunicationContext db) {
         this.db = db;
     }
 
+    /**
+     * Handles the login request from the web client.
+     * @param request The login request containing username/email and password.
+     * @param httpRequest The HTTP servlet request for managing session state.
+     * @return A ResponseEntity containing the authentication result and user information.
+     */
     @PostMapping(value = "/api/login", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Map<String, Object>> loginJson(@RequestBody LoginRequest request,
                                                          HttpServletRequest httpRequest) {
@@ -70,6 +76,13 @@ public class WebRequestHandler {
         ));
     }
 
+
+    /**
+     * Handles the registration request from the web client.
+     * @param request The registration request containing username, email, password, and confirmation password.
+     * @param httpRequest The HTTP servlet request for managing session state.
+     * @return A ResponseEntity containing the registration result and user information.
+     */
     @PostMapping(value = "/api/register", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Map<String, Object>> registerJson(@RequestBody RegisterRequest request,
                                                             HttpServletRequest httpRequest) {
@@ -110,6 +123,11 @@ public class WebRequestHandler {
         ));
     }
 
+    /**
+     * Maps the registration status to the corresponding HTTP status code.
+     * @param status The registration status.
+     * @return The corresponding HTTP status code.
+     */
     private static HttpStatus statusFor(AuthenticationController.RegisterStatus status) {
         return switch (status) {
             case INVALID -> HttpStatus.BAD_REQUEST;
@@ -131,6 +149,11 @@ public class WebRequestHandler {
         }
     }
 
+    /**
+     * Creates a session cookie with the given session token.
+     * @param sessionToken The session token to be included in the cookie.
+     * @return A ResponseCookie representing the session cookie.
+     */
     private static ResponseCookie sessionCookie(String sessionToken) {
         return ResponseCookie.from("SESSION", sessionToken)
             .httpOnly(true)
@@ -141,6 +164,13 @@ public class WebRequestHandler {
             .build();
     }
 
+
+    /**
+     * Handles the logout request from the web client.
+     * @param sessionToken The session token from the cookie.
+     * @param httpRequest The HTTP servlet request for managing session state.
+     * @return A ResponseEntity indicating the logout result.
+     */
     @PostMapping(value = "/api/logout", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Map<String, Object>> logoutJson(
             @CookieValue(value = "SESSION", required = false) String sessionToken,

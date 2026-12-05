@@ -10,13 +10,17 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.ui.ExtendedModelMap;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mockStatic;
 
 public class WebControllerTest {
@@ -28,10 +32,11 @@ public class WebControllerTest {
     @Test
     public void heatmapProvidesMapSettings() {
         ExtendedModelMap model = new ExtendedModelMap();
+        FakeDatabase db = new FakeDatabase();
 
-        String session = AuthenticationController.authenticateUser("admin", "password");
+        String session = AuthenticationController.authenticateUser(db, "admin", "password");
 
-        String view = new WebController(null).heatmap(session, model);
+        String view = new WebController(db).heatmap(session, model);
 
         assertEquals("heatmapView", view);
         assertTrue(model.containsAttribute("mapStyleUrl"));
@@ -46,6 +51,8 @@ public class WebControllerTest {
         long savedId = -1;
         String savedComments;
         long deletedId = -1;
+        /** Sessions live in memory; the built-in "admin" account is the only admin. */
+        final Map<String, String> sessions = new HashMap<>();
 
         FakeDatabase() {
             super("", 0, "", "", "");
@@ -88,9 +95,29 @@ public class WebControllerTest {
         }
 
         @Override
-        public boolean deleteIncident(long incidentId) {
+        public boolean deleteIncident(long incidentId, String userID) {
             deletedId = incidentId;
             return true;
+        }
+
+        @Override
+        public boolean storeSession(String sessionId, String userId, Instant expiresAt) {
+            sessions.put(sessionId, userId);
+            return true;
+        }
+
+        @Override
+        public Map<String, Object> getSession(String sessionId) {
+            String userId = sessions.get(sessionId);
+            if (userId == null) {
+                return null;
+            }
+            Map<String, Object> session = new HashMap<>();
+            session.put("user_id", userId);
+            session.put("username_or_email", userId);
+            session.put("isAdmin", "admin".equals(userId));
+            session.put("isSuperadmin", false);
+            return session;
         }
 
         // Vehicle lookups stay in memory so tests never reach MySQL
@@ -118,17 +145,18 @@ public class WebControllerTest {
     /** Pretend a session token belongs to the given account. */
     private static MockedStatic<AuthenticationController> asUser(String token, String userId, boolean admin) {
         MockedStatic<AuthenticationController> auth = mockStatic(AuthenticationController.class);
-        auth.when(() -> AuthenticationController.isValidSession(token)).thenReturn(true);
-        auth.when(() -> AuthenticationController.getSession(token))
-                .thenReturn(new AuthenticationController.Session(userId, "account", admin));
-        auth.when(() -> AuthenticationController.isAdminSession(token)).thenReturn(admin);
+        auth.when(() -> AuthenticationController.isValidSession(any(), eq(token))).thenReturn(true);
+        auth.when(() -> AuthenticationController.getSession(any(), eq(token)))
+                .thenReturn(new AuthenticationController.Session(userId, "account", admin, false));
+        auth.when(() -> AuthenticationController.isAdminSession(any(), eq(token))).thenReturn(admin);
+        auth.when(() -> AuthenticationController.getUserID(any(), eq(token))).thenReturn(userId);
         return auth;
     }
 
     @Test
     public void savesAdditionalCommentsToDatabaseIncident() {
-        String session = AuthenticationController.authenticateUser("admin", "password");
         FakeDatabase db = new FakeDatabase();
+        String session = AuthenticationController.authenticateUser(db, "admin", "password");
 
         String view = new WebController(db).saveAdditionalComments(session, "100", "  line one\r\nline two ");
 
@@ -139,8 +167,8 @@ public class WebControllerTest {
 
     @Test
     public void sampleIncidentCommentsAreNotSaved() {
-        String session = AuthenticationController.authenticateUser("admin", "password");
         FakeDatabase db = new FakeDatabase();
+        String session = AuthenticationController.authenticateUser(db, "admin", "password");
 
         String view = new WebController(db).saveAdditionalComments(session, "1", "text");
 
@@ -150,8 +178,8 @@ public class WebControllerTest {
 
     @Test
     public void commentsAreRejectedWhenSignedOutOrTooLong() {
-        String session = AuthenticationController.authenticateUser("admin", "password");
         FakeDatabase db = new FakeDatabase();
+        String session = AuthenticationController.authenticateUser(db, "admin", "password");
         WebController controller = new WebController(db);
 
         assertEquals("redirect:/login", controller.saveAdditionalComments(null, "100", "text"));
@@ -163,7 +191,8 @@ public class WebControllerTest {
     /** A signed-in account that is not an admin cannot add notes. */
     @Test
     public void nonAdminCannotSaveAdditionalComments() {
-        DatabaseCommunicationContext stub = new DatabaseCommunicationContext("", 0, "", "", "") {
+        // The session must live in the same database the controller reads
+        FakeDatabase db = new FakeDatabase() {
             @Override
             public CreateUserResult createUser(String userId, String username, String email,
                                                String passwordHash, boolean isAdmin) {
@@ -171,8 +200,7 @@ public class WebControllerTest {
             }
         };
         String userSession = AuthenticationController.register(
-                stub, "rider", "rider@example.com", "password123", "password123").sessionToken();
-        FakeDatabase db = new FakeDatabase();
+                db, "rider", "rider@example.com", "password123", "password123").sessionToken();
 
         ResponseStatusException denied = assertThrows(ResponseStatusException.class,
                 () -> new WebController(db).saveAdditionalComments(userSession, "100", "text"));
@@ -184,16 +212,17 @@ public class WebControllerTest {
     /** The sidebar information is available to every page. */
     @Test
     public void profileModelExposesSignedInAccount() {
-        String admin = AuthenticationController.authenticateUser("admin", "password");
+        FakeDatabase db = new FakeDatabase();
+        String admin = AuthenticationController.authenticateUser(db, "admin", "password");
         ExtendedModelMap adminModel = new ExtendedModelMap();
 
-        new WebController(null).addCurrentUser(admin, adminModel);
+        new WebController(db).addCurrentUser(admin, adminModel);
 
         assertEquals("admin", adminModel.getAttribute("currentUsername"));
         assertEquals(Boolean.TRUE, adminModel.getAttribute("currentUserIsAdmin"));
 
         ExtendedModelMap guestModel = new ExtendedModelMap();
-        new WebController(null).addCurrentUser(null, guestModel);
+        new WebController(db).addCurrentUser(null, guestModel);
 
         assertEquals("", guestModel.getAttribute("currentUsername"));
         assertEquals(Boolean.FALSE, guestModel.getAttribute("currentUserIsAdmin"));
@@ -201,7 +230,7 @@ public class WebControllerTest {
 
     @Test
     public void privateIncidentsStillShowAdditionalComments() {
-        Incident incident = new Incident("1", 0, 0, "PLATE", "img", "None", false, "driver", "comment",
+        Incident incident = new Incident("1", 0, 0, "", "PLATE", "img", "None", false, "driver", "comment",
                 "", "", "", 0, LocalDateTime.now(), true, "shared");
 
         Incident hidden = Incident.hideInfo(incident);
@@ -212,7 +241,7 @@ public class WebControllerTest {
 
     @Test
     public void hidingInfoRemovesEveryPrivateField() {
-        Incident incident = new Incident("1", 0, 0, "PLATE", "img", "None", false, "driver", "comment",
+        Incident incident = new Incident("1", 0, 0, "", "PLATE", "img", "None", false, "driver", "comment",
                 "", "", "", 0, LocalDateTime.now(), true, "shared");
 
         Incident hidden = Incident.hideInfo(incident);
@@ -228,9 +257,10 @@ public class WebControllerTest {
     @SuppressWarnings("unchecked")
     public void heatmapOmitsPrivateFieldsOfPrivateIncidents() {
         ExtendedModelMap model = new ExtendedModelMap();
-        String session = AuthenticationController.authenticateUser("admin", "password");
+        FakeDatabase db = new FakeDatabase();
+        String session = AuthenticationController.authenticateUser(db, "admin", "password");
 
-        new WebController(null).heatmap(session, model);
+        new WebController(db).heatmap(session, model);
 
         Map<String, Object> incident = ((List<Map<String, Object>>) model.getAttribute("incidents")).stream()
                 .filter(fields -> "5".equals(fields.get("incidentId")))
@@ -260,27 +290,55 @@ public class WebControllerTest {
 
             assertEquals("redirect:/incident", controller.dashboard("user", new ExtendedModelMap()));
             assertEquals("redirect:/incident",
-                    controller.reports("user", 1, 10, null, null, false, new MockHttpSession(), new ExtendedModelMap()));
+                    controller.reports("user", 1, 10, null, null, false, null, null, false,
+                            new MockHttpSession(), new ExtendedModelMap()));
         }
     }
 
     /** The reports search, its form post and the models lookup are all admin-only. */
     @Test
     public void reportsSearchIsAdminOnly() {
-        WebController controller = new WebController(new FakeDatabase());
+        FakeDatabase db = new FakeDatabase();
+        WebController controller = new WebController(db);
 
         try (MockedStatic<AuthenticationController> auth = asUser("user", "user-1", false)) {
             MockHttpSession httpSession = new MockHttpSession();
             assertEquals("redirect:/incident", controller.searchReports("user", "ABC", 10,
-                    "Toyota", "", "", -1, -1, "", httpSession));
+                    "Toyota", "", "", -1, -1, "", "", httpSession));
             assertNull(httpSession.getAttribute("keyword"));
             assertEquals(List.of(), controller.vehicleModels("user", "Toyota"));
         }
 
-        String admin = AuthenticationController.authenticateUser("admin", "password");
+        String admin = AuthenticationController.authenticateUser(db, "admin", "password");
         assertEquals("redirect:/reports?limit=10", controller.searchReports(admin, "ABC", 10,
-                "Toyota", "", "", -1, -1, "", new MockHttpSession()));
+                "Toyota", "", "", -1, -1, "", "", new MockHttpSession()));
         assertEquals(List.of("Camry"), controller.vehicleModels(admin, "Toyota"));
+    }
+
+    /** Export returns unmasked incidents, so a non-admin calling the endpoint directly gets nothing. */
+    @Test
+    public void exportIsAdminOnly() {
+        FakeDatabase db = new FakeDatabase();
+        WebController controller = new WebController(db);
+
+        try (MockedStatic<AuthenticationController> auth = asUser("user", "user-1", false)) {
+            assertEquals(List.of(), controller.expoertIncidents("user", "all", null, new MockHttpSession()));
+        }
+
+        String admin = AuthenticationController.authenticateUser(db, "admin", "password");
+        assertFalse(controller.expoertIncidents(admin, "all", null, new MockHttpSession()).isEmpty());
+    }
+
+    /** A "selected" export sent without a body matches nothing instead of failing. */
+    @Test
+    public void selectedExportWithoutIdsIsEmpty() {
+        FakeDatabase db = new FakeDatabase();
+        String admin = AuthenticationController.authenticateUser(db, "admin", "password");
+        MockHttpSession httpSession = new MockHttpSession();
+        httpSession.setAttribute("rangeAllTime", true);
+
+        assertEquals(List.of(), new WebController(db).expoertIncidents(admin, "selected", null, httpSession));
+        assertEquals(1, new WebController(db).expoertIncidents(admin, "selected", List.of("300"), httpSession).size());
     }
 
     /**
@@ -291,14 +349,15 @@ public class WebControllerTest {
     @Test
     @SuppressWarnings("unchecked")
     public void reportsFilterByCalendarRange() {
-        String admin = AuthenticationController.authenticateUser("admin", "password");
-        WebController controller = new WebController(new FakeDatabase());
+        FakeDatabase db = new FakeDatabase();
+        String admin = AuthenticationController.authenticateUser(db, "admin", "password");
+        WebController controller = new WebController(db);
         MockHttpSession httpSession = new MockHttpSession();
         LocalDate september = LocalDate.of(2026, 9, 1);
 
         // Reversed dates are swapped into order
         ExtendedModelMap ranged = new ExtendedModelMap();
-        controller.reports(admin, 1, 1000, september.plusDays(29), september, false, httpSession, ranged);
+        controller.reports(admin, 1, 1000, september.plusDays(29), september, false, null, null, false, httpSession, ranged);
         List<Incident> inSeptember = (List<Incident>) ranged.getAttribute("incidents");
         assertFalse(inSeptember.isEmpty());
         assertTrue(inSeptember.stream().allMatch(i -> i.createdTime().getMonthValue() == 9
@@ -308,12 +367,12 @@ public class WebControllerTest {
 
         // A page button carries no dates; the session keeps the range
         ExtendedModelMap nextPage = new ExtendedModelMap();
-        controller.reports(admin, 1, 1000, null, null, false, httpSession, nextPage);
+        controller.reports(admin, 1, 1000, null, null, false, null, null, false, httpSession, nextPage);
         assertEquals(inSeptember, nextPage.getAttribute("incidents"));
 
         // All time includes the 1970 database incidents
         ExtendedModelMap allTime = new ExtendedModelMap();
-        controller.reports(admin, 1, 1000, null, null, true, httpSession, allTime);
+        controller.reports(admin, 1, 1000, null, null, true, null, null, false, httpSession, allTime);
         assertTrue(((List<Incident>) allTime.getAttribute("incidents")).stream()
                 .anyMatch(i -> i.incidentId().equals("100")));
         assertEquals(Boolean.TRUE, allTime.getAttribute("rangeAllTime"));
@@ -321,7 +380,7 @@ public class WebControllerTest {
 
         // First visit defaults to the current month so far: the 1st through today
         ExtendedModelMap firstVisit = new ExtendedModelMap();
-        controller.reports(admin, 1, 1000, null, null, false, new MockHttpSession(), firstVisit);
+        controller.reports(admin, 1, 1000, null, null, false, null, null, false, new MockHttpSession(), firstVisit);
         assertEquals(LocalDate.now().withDayOfMonth(1).toString(), firstVisit.getAttribute("rangeStart"));
         assertEquals(LocalDate.now().toString(), firstVisit.getAttribute("rangeStop"));
     }
@@ -365,8 +424,9 @@ public class WebControllerTest {
     @Test
     @SuppressWarnings("unchecked")
     public void adminStillSeesEveryIncidentAndAdminPages() {
-        String admin = AuthenticationController.authenticateUser("admin", "password");
-        WebController controller = new WebController(new FakeDatabase());
+        FakeDatabase db = new FakeDatabase();
+        String admin = AuthenticationController.authenticateUser(db, "admin", "password");
+        WebController controller = new WebController(db);
 
         ExtendedModelMap page = new ExtendedModelMap();
         assertEquals("incidentView", controller.incident(admin, "200", page));
@@ -377,28 +437,34 @@ public class WebControllerTest {
 
         assertEquals("dashboardView", controller.dashboard(admin, new ExtendedModelMap()));
         assertEquals("reportsView",
-                controller.reports(admin, 1, 10, null, null, false, new MockHttpSession(), new ExtendedModelMap()));
+                controller.reports(admin, 1, 10, null, null, false, null, null, false,
+                        new MockHttpSession(), new ExtendedModelMap()));
     }
 
-    /** Each pin is clickable only for incidents the account may open. */
+    /** Only admins get clickable pins; everyone else gets locations only. */
+    @SuppressWarnings("unchecked")
     @Test
     public void heatmapLinksOnlyIncidentsTheAccountCanOpen() {
-        WebController controller = new WebController(new FakeDatabase());
+        FakeDatabase db = new FakeDatabase();
+        WebController controller = new WebController(db);
 
         // Admin: every pin links to its detail page.
         ExtendedModelMap adminModel = new ExtendedModelMap();
-        controller.heatmap(AuthenticationController.authenticateUser("admin", "password"), adminModel);
+        controller.heatmap(AuthenticationController.authenticateUser(db, "admin", "password"), adminModel);
         assertEquals(Boolean.TRUE, heatmapIncident(adminModel, "100").get("canViewDetails"));
         assertEquals(Boolean.TRUE, heatmapIncident(adminModel, "20").get("canViewDetails"));
 
-        // Regular account: own reports link; samples and other accounts' pins do not.
+        // Regular account: no pin links, and the page gets only pin locations and times (for the
+        // calendar filter), even for the user's own reports, so nothing private can be read
+        // from the page source.
         try (MockedStatic<AuthenticationController> auth = asUser("user", "user-1", false)) {
             ExtendedModelMap userModel = new ExtendedModelMap();
             controller.heatmap("user", userModel);
-            assertEquals(Boolean.TRUE, heatmapIncident(userModel, "100").get("canViewDetails"));
-            assertEquals(Boolean.TRUE, heatmapIncident(userModel, "300").get("canViewDetails"));
-            assertEquals(Boolean.FALSE, heatmapIncident(userModel, "200").get("canViewDetails"));
-            assertEquals(Boolean.FALSE, heatmapIncident(userModel, "20").get("canViewDetails"));
+            List<Map<String, Object>> incidents = (List<Map<String, Object>>) userModel.getAttribute("incidents");
+            assertFalse(incidents.isEmpty());
+            for (Map<String, Object> fields : incidents) {
+                assertEquals(Set.of("latitude", "longitude", "createdIso"), fields.keySet());
+            }
         }
     }
 
@@ -507,13 +573,14 @@ public class WebControllerTest {
     /** Incident 100 in the fake database is private and has a photo. */
     @Test
     public void privatePhotoIsOnlyServedToAdmins() {
-        String admin = AuthenticationController.authenticateUser("admin", "password");
-        WebController controller = new WebController(new FakeDatabase());
+        FakeDatabase db = new FakeDatabase();
+        String admin = AuthenticationController.authenticateUser(db, "admin", "password");
+        WebController controller = new WebController(db);
 
         assertEquals(HttpStatus.OK, controller.incidentPhoto(admin, 100L).getStatusCode());
 
         try (MockedStatic<AuthenticationController> auth = mockStatic(AuthenticationController.class)) {
-            auth.when(() -> AuthenticationController.isValidSession("user")).thenReturn(true);
+            auth.when(() -> AuthenticationController.isValidSession(any(), eq("user"))).thenReturn(true);
 
             ResponseStatusException denied = assertThrows(ResponseStatusException.class,
                     () -> controller.incidentPhoto("user", 100L));
@@ -527,11 +594,12 @@ public class WebControllerTest {
      */
     @Test
     public void registerShowsViewWhenLoggedOut() {
-        WebController controller = new WebController(null);
+        FakeDatabase db = new FakeDatabase();
+        WebController controller = new WebController(db);
 
         assertEquals("registerView", controller.register(null));
 
-        String session = AuthenticationController.authenticateUser("admin", "password");
+        String session = AuthenticationController.authenticateUser(db, "admin", "password");
         assertEquals("redirect:/dashboard", controller.register(session));
     }
 }

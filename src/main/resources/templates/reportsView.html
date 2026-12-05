@@ -126,12 +126,17 @@
                     <button class="close-button" popovertarget="export-popover" aria-label="Close">&times;</button>
                 </div>
 
-                <button class="export-all-button" onclick="exportTable(true)" aria-label="Export">
+                <button class="export-all-button" onclick="exportTable('all')" aria-label="Export">
                 <img class="icon" th:src="@{/icons/export.svg}" alt="">
                 Export All
                 </button> 
 
-                <button class="export-selected-button" onclick="exportTable(false)" aria-label="Export">
+                <button class="export-filtered-button" onclick="exportTable('filtered')" aria-label="Export">
+                <img class="icon" th:src="@{/icons/export.svg}" alt="">
+                Export Filtered
+                </button> 
+
+                <button class="export-selected-button" onclick="exportTable('selected')" aria-label="Export">
                 <img class="icon" th:src="@{/icons/export.svg}" alt="">
                 Export Selected
                 </button> 
@@ -175,7 +180,7 @@
                         th:text="${incident.incidentId}">N/A</a>
                     </td>
                     <td th:text="${#temporals.format(incident.createdTime, 'MM/dd/yyyy h:mm a')}">N/A</td>
-                    <td th:text="${#numbers.formatDecimal(incident.latitude, 1, 4)} + ', ' + ${#numbers.formatDecimal(incident.longitude, 1, 4)}">N/A</td>
+                    <td th:text="${incident.location}">N/A</td>
                     <td th:text="${incident.vehicleColor} + ' ' + ${incident.vehicleYear} + ' ' + ${incident.vehicleMake} + ' ' + ${incident.vehicleModel}">N/A</td>
                     <td th:text="${incident.licensePlate}">N/A</td>
                     <td th:text="${incident.driverPresent} ? 'Yes' : 'No'">No</td>
@@ -291,6 +296,18 @@
                 const dateRange = document.getElementById('date-range');
                 const shownStart = dateRange.dataset.rangeStart || null;
                 const shownStop = dateRange.dataset.rangeStop || null;
+                const shownStartTime = dateRange.dataset.timeStart || null;
+                const shownStopTime = dateRange.dataset.timeStop || null;
+
+                // Minutes after midnight as "HH:mm", or null for any time of day
+                function isoTime(minutes) {
+                    if (minutes === null) {
+                        return null;
+                    }
+                    const hour = String(Math.floor(minutes / 60)).padStart(2, '0');
+                    const minute = String(minutes % 60).padStart(2, '0');
+                    return hour + ':' + minute;
+                }
 
                 function isoDate(date) {
                     if (date === null) {
@@ -304,7 +321,10 @@
                 document.addEventListener('daterangechange', function (event) {
                     const start = isoDate(event.detail.startDate);
                     const stop = isoDate(event.detail.stopDate);
-                    if (start === shownStart && stop === shownStop) {
+                    const startTime = isoTime(event.detail.startTime);
+                    const stopTime = isoTime(event.detail.stopTime);
+                    if (start === shownStart && stop === shownStop
+                            && startTime === shownStartTime && stopTime === shownStopTime) {
                         return;
                     }
                     const params = new URLSearchParams({ limit: document.querySelector('input[name="limit"]').value });
@@ -313,6 +333,12 @@
                     } else {
                         params.set('start', start);
                         params.set('stop', stop);
+                    }
+                    if (startTime === null) {
+                        params.set('anyTime', 'true');
+                    } else {
+                        params.set('startTime', startTime);
+                        params.set('stopTime', stopTime);
                     }
                     window.location.href = '/reports?' + params.toString();
                 });

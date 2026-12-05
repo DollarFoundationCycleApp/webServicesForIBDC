@@ -28,6 +28,8 @@ loginForm.addEventListener('submit', async (event) => {
             return;
         }
 
+        // Drop anything a previous user left in this tab (e.g. a session that expired without logout)
+        sessionStorage.clear();
         sessionStorage.setItem('userId', result.userId);
         window.location.href = result.isAdmin ? '/dashboard' : '/incident';
     } catch (error) {

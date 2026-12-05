@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<!--
+    Account Management. A standalone page: it does not use viewTemplate, so the
+    shared layout, sidebar and calendar stay untouched. The sidebar below copies
+    viewTemplate's markup and styles, plus an Account Management entry that only
+    exists on this page.
+-->
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IBDC Server - Account Management</title>
+    <link th:href="@{/css/style.css}" rel="stylesheet"/>
+    <link th:href="@{/css/account-management.css}" rel="stylesheet"/>
+</head>
+<body>
+<div class="app-layout">
+    <aside class="sidebar">
+        <div class="sidebar-top">
+            <div class="sidebar-brand">
+                <img class="icon" th:src="@{/icons/bike.svg}" alt="">
+                <span>IBDC Server</span>
+            </div>
+            <nav class="nav-list" aria-label="Main">
+                <a class="nav-row" th:href="@{/dashboard}">
+                    <img class="icon" th:src="@{/icons/home.svg}" alt="">
+                    <span>Dashboard</span>
+                </a>
+                <a class="nav-row" th:href="@{/heatmap}">
+                    <img class="icon" th:src="@{/icons/map.svg}" alt="">
+                    <span>Heatmap</span>
+                </a>
+                <a class="nav-row" th:href="@{/reports}">
+                    <img class="icon" th:src="@{/icons/view-list.svg}" alt="">
+                    <span>Reports</span>
+                </a>
+                <a class="nav-row" th:href="@{/incident}">
+                    <img class="icon" th:src="@{/icons/cellphone-text.svg}" alt="">
+                    <span>My Incidents</span>
+                </a>
+                <a class="nav-row selected" th:href="@{/accounts}" aria-current="page">
+                    <img class="icon" th:src="@{/icons/account-multiple.svg}" alt="">
+                    <span>Account Management</span>
+                </a>
+                <a class="nav-row" th:href="@{/settings}">
+                    <img class="icon" th:src="@{/icons/cog.svg}" alt="">
+                    <span>Settings</span>
+                    <span class="notification-dot" th:if="${showNotificationDot}"></span>
+                </a>
+            </nav>
+        </div>
+
+        <div class="sidebar-bottom">
+            <div class="profile-row">
+                <img class="icon" th:src="@{/icons/card-account-details.svg}" alt="">
+                <div class="profile-text">
+                    <span class="name" th:text="${currentUsername}">Account</span>
+                    <span class="role">Administrator</span>
+                </div>
+            </div>
+            <button class="logout-row" id="logout-button" type="button">
+                <img class="icon" th:src="@{/icons/logout.svg}" alt="">
+                <span>Logout</span>
+            </button>
+        </div>
+    </aside>
+
+    <main class="main-content account-management">
+        <div class="main-header">
+            <div>
+                <h1 class="page-title">Account Management</h1>
+                <p class="page-subtitle">Manage user accounts and access permissions.</p>
+            </div>
+        </div>
+
+        <section class="panel am-panel" aria-labelledby="am-panel-title">
+            <div class="am-panel-header">
+                <h2 class="panel-title am-panel-title" id="am-panel-title">
+                    All Users <span class="am-count" th:text="'(' + ${totalUsers} + ')'">(0)</span>
+                </h2>
+                <!-- Search and Filter reuse the Reports toolbar classes and icons; Add User is not implemented yet -->
+                <div class="filter-items am-toolbar">
+                    <form th:action="@{/accounts}" method="get" role="search">
+                        <input type="hidden" name="role" th:if="${!role.isEmpty()}" th:value="${role}">
+                        <input type="hidden" name="status" th:if="${!status.isEmpty()}" th:value="${status}">
+                        <div class="keyword-filter-wrap am-search">
+                            <input type="search" id="account-search" name="q" th:value="${q}"
+                                   placeholder="Search users..." autocomplete="off" maxlength="100"
+                                   aria-label="Search users by name or email">
+                            <button type="submit" aria-label="Search">
+                                <img class="icon" th:src="@{/icons/magnify.svg}" alt="">
+                            </button>
+                        </div>
+                    </form>
+
+                    <button type="button" class="filter-button" popovertarget="account-filter-popover">
+                        <img class="icon" th:src="@{/icons/filter-outline.svg}" alt="">
+                        Filter
+                        <span th:if="${activeFilterCount > 0}" th:text="'(' + ${activeFilterCount} + ')'">(1)</span>
+                    </button>
+
+                    <div id="account-filter-popover" class="filter-popover" popover>
+                        <div class="popover-header">
+                            <label class="advanced-filters">Filters</label>
+                            <button type="button" class="close-button" popovertarget="account-filter-popover"
+                                    popovertargetaction="hide" aria-label="Close">&times;</button>
+                        </div>
+
+                        <form class="filter-menu" th:action="@{/accounts}" method="get">
+                            <input type="hidden" name="q" th:if="${!q.isEmpty()}" th:value="${q}">
+
+                            <div class="filter-row full">
+                                <label for="account-role-filter">Role</label>
+                                <label for="account-status-filter">Status</label>
+                            </div>
+
+                            <div class="filter-row full">
+                                <select id="account-role-filter" name="role">
+                                    <option value="">All</option>
+                                    <option value="user" th:selected="${role == 'user'}">User</option>
+                                    <option value="admin" th:selected="${role == 'admin'}">Admin</option>
+                                    <option value="superadmin" th:selected="${role == 'superadmin'}">Super Admin</option>
+                                </select>
+                                <select id="account-status-filter" name="status">
+                                    <option value="">All</option>
+                                    <option value="active" th:selected="${status == 'active'}">Active</option>
+                                    <option value="suspended" th:selected="${status == 'suspended'}">Suspended</option>
+                                </select>
+                            </div>
+
+                            <div class="filter-row full">
+                                <button form="account-clear-filters" class="reset-button" type="submit">
+                                    <img class="icon" th:src="@{/icons/refresh.svg}" alt="">
+                                    Clear
+                                </button>
+                                <button type="submit" class="apply-filters-button">Apply Filters</button>
+                            </div>
+                        </form>
+
+                        <!-- Clear keeps the search text and drops the role and status filters -->
+                        <form id="account-clear-filters" th:action="@{/accounts}" method="get">
+                            <input type="hidden" name="q" th:if="${!q.isEmpty()}" th:value="${q}">
+                        </form>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Result of a role change: the server redirects back with ?result=... (same pattern as Settings) -->
+            <th:block th:if="${param.result != null}" th:with="outcome=${param.result[0]}">
+                <p class="am-notice" role="status" th:if="${outcome == 'role-updated'}">
+                    Role updated. The user has been signed out and will get the new role at their next sign-in.
+                </p>
+                <p class="am-notice am-notice-error" role="alert" th:if="${outcome == 'role-self'}">
+                    You cannot change your own role.
+                </p>
+                <p class="am-notice am-notice-error" role="alert" th:if="${outcome == 'role-refused'}">
+                    That account's role cannot be changed.
+                </p>
+                <p class="am-notice am-notice-error" role="alert" th:if="${outcome == 'role-invalid'}">
+                    Choose User or Admin.
+                </p>
+                <p class="am-notice am-notice-error" role="alert" th:if="${outcome == 'role-error'}">
+                    The role could not be changed. Please try again.
+                </p>
+                <p class="am-notice" role="status" th:if="${outcome == 'suspended'}">
+                    Account suspended. The user has been signed out and cannot sign in.
+                </p>
+                <p class="am-notice" role="status" th:if="${outcome == 'unsuspended'}">
+                    Account unsuspended. The user can sign in again.
+                </p>
+                <p class="am-notice am-notice-error" role="alert" th:if="${outcome == 'suspend-self'}">
+                    You cannot suspend your own account.
+                </p>
+                <p class="am-notice am-notice-error" role="alert" th:if="${outcome == 'suspend-refused'}">
+                    That account cannot be suspended.
+                </p>
+                <p class="am-notice am-notice-error" role="alert" th:if="${outcome == 'suspend-invalid'}">
+                    Choose whether to suspend or unsuspend the account.
+                </p>
+                <p class="am-notice am-notice-error" role="alert" th:if="${outcome == 'suspend-error'}">
+                    The account could not be updated. Please try again.
+                </p>
+            </th:block>
+
+            <div class="am-state am-state-error" role="alert" th:if="${loadError}">
+                Users could not be loaded.
+                <a class="am-link" th:href="@{${pageUrls.get(currentPage)}}">Try again</a>
+            </div>
+
+            <div class="am-state" th:if="${!loadError and totalUsers == 0 and !searchOrFilterActive}">
+                No users found.
+            </div>
+
+            <div class="am-state" th:if="${!loadError and matchingUsers == 0 and searchOrFilterActive}">
+                No users match your search or filters.
+                <a class="am-link" th:href="@{/accounts}">Clear filters</a>
+            </div>
+
+            <div class="am-table-scroll" th:if="${!accounts.isEmpty()}">
+                <table class="am-table reports-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">User</th>
+                            <th scope="col">Role</th>
+                            <th scope="col">Status</th>
+                            <th scope="col">Date added</th>
+                            <th scope="col" class="am-actions-col"><span class="am-visually-hidden">Actions</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="account, row : ${accounts}">
+                            <td>
+                                <div class="am-user">
+                                    <span class="am-avatar" aria-hidden="true" th:text="${account.initials()}">JS</span>
+                                    <div class="am-user-text">
+                                        <span class="am-user-name" th:text="${account.displayName()}">Jane Smith</span>
+                                        <span class="am-user-email" th:if="${account.email() != null}" th:text="${account.email()}">jane@example.com</span>
+                                    </div>
+                                </div>
+                            </td>
+                            <td>
+                                <span class="am-badge" th:classappend="${account.admin()} ? 'am-badge-privileged' : 'am-badge-user'"
+                                      th:text="${account.roleLabel()}">User</span>
+                            </td>
+                            <td>
+                                <span class="am-badge am-status-active" th:unless="${account.suspended()}">
+                                    <span class="am-status-dot" aria-hidden="true"></span>Active
+                                </span>
+                                <span class="am-badge am-status-suspended" th:if="${account.suspended()}">
+                                    <span class="am-status-dot" aria-hidden="true"></span>Suspended
+                                </span>
+                            </td>
+                            <td>
+                                <span th:if="${account.joinedOn() != null}" th:text="${#temporals.format(account.joinedOn(), 'MMM d, yyyy')}">Dec 1, 2026</span>
+                                <span th:if="${account.joinedOn() == null}" aria-label="Unknown">&mdash;</span>
+                            </td>
+                            <td class="am-actions-cell">
+                                <!-- Each row's menu is anchored to its own button, the way Reports anchors its popovers -->
+                                <button type="button" class="am-row-menu-button"
+                                        th:attr="popovertarget=${'account-menu-' + row.index},
+                                                 aria-label=${'Actions for ' + account.displayName()}"
+                                        th:style="${'anchor-name: --account-menu-' + row.index}">&#8942;</button>
+                                <div class="am-row-menu" popover
+                                     th:id="${'account-menu-' + row.index}"
+                                     th:style="${'position-anchor: --account-menu-' + row.index}">
+                                    <!-- Enabled rows open the Change role dialog; the Super Admin and your own row stay disabled -->
+                                    <button type="button" class="am-row-menu-item am-change-role"
+                                            th:with="allowed=${manageable.contains(account.userId())}"
+                                            th:attr="aria-disabled=${!allowed},
+                                                     data-action=@{/accounts/{id}/role(id=${account.userId()})},
+                                                     data-user-name=${account.displayName()},
+                                                     data-current-role=${account.admin()} ? 'admin' : 'user',
+                                                     title=${account.superadmin()} ? 'The Super Admin role cannot be changed'
+                                                           : (${account.userId() == currentUserId} ? 'You cannot change your own role' : null)">
+                                        <img class="icon" th:src="@{/icons/key.svg}" alt="">
+                                        <span>Change role</span>
+                                    </button>
+                                    <!-- Enabled rows open the suspend confirmation; same rows are disabled as Change role -->
+                                    <button type="button" class="am-row-menu-item am-suspend"
+                                            th:with="allowed=${manageable.contains(account.userId())}"
+                                            th:attr="aria-disabled=${!allowed},
+                                                     data-action=@{/accounts/{id}/suspension(id=${account.userId()})},
+                                                     data-user-name=${account.displayName()},
+                                                     data-suspend=${!account.suspended()},
+                                                     title=${account.superadmin()} ? 'The Super Admin cannot be suspended'
+                                                           : (${account.userId() == currentUserId} ? 'You cannot suspend your own account' : null)">
+                                        <img class="icon" th:src="@{/icons/gavel.svg}" alt="">
+                                        <span th:text="${account.suspended()} ? 'Unsuspend account' : 'Suspend account'">Suspend account</span>
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="am-panel-footer" th:if="${!accounts.isEmpty()}">
+                <span class="am-range">
+                    Showing <span th:text="${rangeFrom}">1</span>&ndash;<span th:text="${rangeTo}">10</span>
+                    of <span th:text="${matchingUsers}">44</span>
+                </span>
+
+                <nav class="page-selector am-pagination" aria-label="Pages" th:if="${totalPages gt 1}">
+                    <a class="page-button" th:if="${currentPage gt 1}"
+                       th:href="@{${pageUrls.get(currentPage - 1)}}">Previous</a>
+                    <span class="page-button disabled" th:unless="${currentPage gt 1}" aria-disabled="true">Previous</span>
+
+                    <th:block th:each="p : ${pageButtons}">
+                        <span class="page-button ellipsis" th:if="${p == -1}" aria-hidden="true">&hellip;</span>
+                        <a class="page-button" th:if="${p != -1 and p != currentPage}"
+                           th:href="@{${pageUrls.get(p)}}" th:text="${p}"
+                           th:attr="aria-label='Page ' + ${p}">1</a>
+                        <span class="page-button active" th:if="${p == currentPage}" aria-current="page"
+                              th:text="${p}" th:attr="aria-label='Page ' + ${p}">1</span>
+                    </th:block>
+
+                    <a class="page-button" th:if="${currentPage lt totalPages}"
+                       th:href="@{${pageUrls.get(currentPage + 1)}}">Next</a>
+                    <span class="page-button disabled" th:unless="${currentPage lt totalPages}" aria-disabled="true">Next</span>
+                </nav>
+            </div>
+        </section>
+
+        <!-- One dialog serves every row: account-management.js fills in the form action and its label -->
+        <dialog id="change-role-dialog" class="am-dialog" aria-label="Change role">
+            <form method="post">
+                <fieldset class="am-role-options">
+                    <legend class="am-visually-hidden">Role</legend>
+                    <label class="am-role-option">
+                        <input type="radio" name="newRole" value="user">
+                        <span>User</span>
+                    </label>
+                    <label class="am-role-option">
+                        <input type="radio" name="newRole" value="admin">
+                        <span>Admin</span>
+                    </label>
+                </fieldset>
+
+                <!-- Return to the same list page, search and filters afterwards (shared by both dialogs) -->
+                <th:block th:fragment="returnFields">
+                    <input type="hidden" name="page" th:value="${currentPage}">
+                    <input type="hidden" name="q" th:if="${!q.isEmpty()}" th:value="${q}">
+                    <input type="hidden" name="role" th:if="${!role.isEmpty()}" th:value="${role}">
+                    <input type="hidden" name="status" th:if="${!status.isEmpty()}" th:value="${status}">
+                </th:block>
+
+                <div class="am-dialog-actions">
+                    <button type="button" class="am-button am-dialog-cancel">Cancel</button>
+                    <button type="submit" class="am-button am-button-primary" disabled>Save role</button>
+                </div>
+            </form>
+        </dialog>
+
+        <!-- Suspend / unsuspend confirmation; account-management.js fills in the question and form action -->
+        <dialog id="suspend-dialog" class="am-dialog" aria-labelledby="suspend-question">
+            <form method="post">
+                <p class="am-dialog-question" id="suspend-question">Suspend this account?</p>
+                <input type="hidden" name="suspend" value="true">
+                <th:block th:replace="~{accountManagementView :: returnFields}"></th:block>
+
+                <div class="am-dialog-actions">
+                    <button type="button" class="am-button am-dialog-cancel">Cancel</button>
+                    <button type="submit" class="am-button am-button-primary">Suspend</button>
+                </div>
+            </form>
+        </dialog>
+    </main>
+</div>
+
+<script type="text/javascript" th:src="@{/js/logout.js}"></script>
+<script type="text/javascript" th:src="@{/js/account-management.js}"></script>
+</body>
+</html>

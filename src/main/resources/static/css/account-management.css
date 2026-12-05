@@ -1,0 +1,383 @@
+/*
+ * Account Management page only. Every rule is scoped under .account-management
+ * so no existing page is affected; shared look comes from style.css (.panel,
+ * table, th/td, .page-button) unchanged.
+ */
+
+/* Card: header, table and footer sit edge to edge inside one panel */
+.account-management .am-panel {
+    padding: 0;
+}
+
+.account-management .am-panel-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px;
+}
+
+.account-management .am-panel-title {
+    margin-bottom: 0;
+}
+
+.account-management .am-count {
+    color: #777777;
+    font-weight: normal;
+}
+
+/* Toolbar: the Reports search and Filter controls, sized for the card header */
+.account-management .am-toolbar {
+    margin-bottom: 0;
+    margin-left: auto;
+}
+
+.account-management .am-search {
+    width: 280px;
+    max-width: 100%;
+}
+
+/* The Filter button sits at the card's right edge, so open the popover leftwards
+   instead of centring it (Reports centres it), keeping it on screen */
+.account-management #account-filter-popover {
+    left: auto;
+    right: anchor(right);
+    transform: none;
+    max-width: calc(100vw - 32px);
+}
+
+/* Wide tables scroll inside the card instead of widening the page */
+.account-management .am-table-scroll {
+    overflow-x: auto;
+}
+
+.account-management .am-table {
+    min-width: 620px;
+}
+
+.account-management .am-table th,
+.account-management .am-table td {
+    padding: 10px 16px;
+    vertical-align: middle;
+}
+
+.account-management .am-table tbody td {
+    height: 56px;
+}
+
+/* User cell: initials avatar plus name and email on two lines */
+.account-management .am-user {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.account-management .am-avatar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background-color: #ffe3cc;
+    color: #8a3a00;
+    font-size: 0.75rem;
+    font-weight: bold;
+}
+
+.account-management .am-user-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.account-management .am-user-name {
+    color: #171717;
+    font-weight: bold;
+}
+
+.account-management .am-user-email {
+    color: #777777;
+}
+
+/* Small role and status labels; the text carries the meaning, color only supports it */
+.account-management .am-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px;
+    border: 1px solid #e2e2e2;
+    border-radius: 4px;
+    font-size: 0.75rem;
+    white-space: nowrap;
+}
+
+.account-management .am-badge-privileged {
+    background-color: #ffe3cc;
+    border-color: #ffc9a3;
+    color: #8a3a00;
+}
+
+.account-management .am-badge-user {
+    background-color: #f7f7f7;
+    color: #555555;
+}
+
+.account-management .am-status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background-color: currentColor;
+}
+
+.account-management .am-status-active {
+    background-color: #e8f5ea;
+    border-color: #c5e4cb;
+    color: #1e6b2d;
+}
+
+.account-management .am-status-suspended {
+    background-color: #f0f0f0;
+    color: #555555;
+}
+
+/* Row actions: a small ⋮ button opening a popover menu */
+.account-management .am-actions-col,
+.account-management .am-actions-cell {
+    width: 56px;
+    text-align: right;
+}
+
+.account-management .am-row-menu-button {
+    width: 32px;
+    height: 32px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: none;
+    color: #333333;
+    font-size: 1.1rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.account-management .am-row-menu-button:hover {
+    border-color: #d8d8d8;
+    background-color: #ffffff;
+}
+
+/* Same panel look as the Reports export popover, opening below and left of its button */
+.account-management .am-row-menu {
+    top: calc(anchor(bottom) + 4px);
+    right: anchor(right);
+    left: auto;
+    bottom: auto;
+    margin: 0;
+    min-width: 180px;
+    padding: 6px;
+    background-color: #ffffff;
+    border: 1px solid #d8d8d8;
+    border-radius: 4px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    text-align: left;
+}
+
+.account-management .am-row-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 10px;
+    border: none;
+    border-radius: 4px;
+    background: none;
+    font-size: 0.85rem;
+    color: #222222;
+    text-align: left;
+}
+
+.account-management .am-row-menu-item .icon {
+    width: 18px;
+    height: 18px;
+}
+
+.account-management .am-row-menu-item:not([aria-disabled="true"]) {
+    cursor: pointer;
+}
+
+.account-management .am-row-menu-item:not([aria-disabled="true"]):hover {
+    background-color: #fff4ea;
+}
+
+/* Actions are shown but not implemented yet */
+.account-management .am-row-menu-item[aria-disabled="true"] {
+    color: #999999;
+    cursor: not-allowed;
+}
+
+.account-management .am-row-menu-item[aria-disabled="true"] .icon {
+    opacity: 0.45;
+}
+
+/* Result of an action, shown at the top of the card */
+.account-management .am-notice {
+    margin: 0 16px 12px;
+    padding: 10px 12px;
+    border: 1px solid #c5e4cb;
+    border-left: 3px solid #2e8b3d;
+    border-radius: 4px;
+    background-color: #e8f5ea;
+    color: #1e6b2d;
+    font-size: 0.85rem;
+}
+
+.account-management .am-notice-error {
+    border-color: #f0c4c4;
+    border-left-color: #cc3333;
+    background-color: #fdecec;
+    color: #9b2222;
+}
+
+/* Change role dialog */
+.account-management .am-dialog {
+    width: 380px;
+    max-width: calc(100vw - 32px);
+    margin: auto;
+    padding: 20px;
+    border: 1px solid #d8d8d8;
+    border-radius: 4px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    color: #171717;
+}
+
+.account-management .am-dialog::backdrop {
+    background-color: rgba(0, 0, 0, 0.3);
+}
+
+.account-management .am-dialog-question {
+    margin-bottom: 16px;
+    font-size: 0.9rem;
+}
+
+.account-management .am-role-options {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+    border: none;
+}
+
+.account-management .am-role-option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid #e2e2e2;
+    border-radius: 4px;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.account-management .am-role-option:has(input:checked) {
+    border-color: #ff6600;
+    background-color: #fff4ea;
+}
+
+.account-management .am-role-option input {
+    margin: 0;
+    accent-color: #ff6600;
+}
+
+.account-management .am-dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.account-management .am-button {
+    height: 36px;
+    padding: 6px 14px;
+    border: 1px solid #d8d8d8;
+    border-radius: 4px;
+    background-color: #ffffff;
+    color: #333333;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.account-management .am-button:hover {
+    border-color: #ff6600;
+}
+
+/* Darker than the brand orange so the white text stays readable */
+.account-management .am-button-primary {
+    border-color: #b84a00;
+    background-color: #b84a00;
+    color: #ffffff;
+    font-weight: bold;
+}
+
+.account-management .am-button-primary:hover {
+    border-color: #993d00;
+    background-color: #993d00;
+}
+
+.account-management .am-button-primary:disabled {
+    border-color: #cccccc;
+    background-color: #cccccc;
+    cursor: not-allowed;
+}
+
+/* Text for screen readers only (the Actions column heading) */
+.account-management .am-visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
+
+/* Footer: range on the left, pages on the right */
+.account-management .am-panel-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    font-size: 0.82rem;
+    color: #777777;
+}
+
+.account-management .am-pagination {
+    margin-top: 0;
+    flex-wrap: wrap;
+}
+
+/* Empty and error messages */
+.account-management .am-state {
+    padding: 32px 16px;
+    border-top: 1px solid #ececec;
+    font-size: 0.85rem;
+    color: #777777;
+    text-align: center;
+}
+
+.account-management .am-state-error {
+    color: #cc3333;
+}
+
+.account-management .am-link {
+    color: #b34700;
+    text-decoration: underline;
+}
+
+/* Visible keyboard focus for links and buttons on this page */
+.account-management a:focus-visible,
+.account-management button:focus-visible {
+    outline: 2px solid #ff6600;
+    outline-offset: 2px;
+}

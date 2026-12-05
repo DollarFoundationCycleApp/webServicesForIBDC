@@ -32,9 +32,14 @@
                     <image class="icon" th:src="@{/icons/cellphone-text.svg}" alt=""></image>
                     <span>My Incidents</span>
                 </a>
+                <a class="nav-row" th:if="${currentUserIsAdmin}" th:classappend="${active == 'accounts'} ? 'selected'" th:href="@{/accounts}">
+                    <image class="icon" th:src="@{/icons/account-multiple.svg}" alt=""></image>
+                    <span>Account Management</span>
+                </a>
                 <a class="nav-row" th:classappend="${active == 'settings'} ? 'selected'" th:href="@{/settings}">
                     <image class="icon" th:src="@{/icons/cog.svg}" alt=""></image>
                     <span>Settings</span>
+                    <span class="notification-dot" th:if="${showNotificationDot}"></span>
                 </a>
             </nav>
         </div>
@@ -62,9 +67,13 @@
             </div>
             <div class="date-range" id="date-range"
                  th:data-default-range="${active == 'heatmap' or rangeAllTime == true ? 'all-time' : 'month'}"
-                 th:data-range-start="${rangeStart}" th:data-range-stop="${rangeStop}">
-                <span id="date-range-text"></span>
-                <button type="button" class="calendar-button" id="calendar-button" aria-label="Open calendar" aria-expanded="false">
+                 th:data-range-start="${rangeStart}" th:data-range-stop="${rangeStop}"
+                 th:data-time-start="${rangeStartTime}" th:data-time-stop="${rangeStopTime}">
+                <button type="button" class="calendar-button" id="calendar-button" aria-haspopup="dialog" aria-expanded="false" title="Open calendar">
+                    <span class="date-range-labels">
+                        <span class="date-range-dates" id="date-range-text"></span>
+                        <span class="date-range-time" id="date-range-time"></span>
+                    </span>
                     <image class="icon" th:src="@{/icons/calendar-month.svg}" alt=""></image>
                 </button>
                 <div class="calendar-popup" id="calendar-popup" hidden>
@@ -83,7 +92,23 @@
                         <span class="calendar-weekday">Sa</span>
                     </div>
                     <div class="calendar-grid" id="calendar-days"></div>
-                    <button type="button" class="calendar-all-time" id="calendar-all-time" aria-pressed="false">All time</button>
+                    <button type="button" class="calendar-all-time" id="calendar-all-time" aria-pressed="false">All dates</button>
+                    <div class="calendar-times">
+                        <label class="calendar-times-header">
+                            <span>Time of day</span>
+                            <input type="checkbox" class="calendar-time-toggle" id="calendar-time-toggle" role="switch">
+                        </label>
+                        <div class="calendar-times-row" id="calendar-times-row" hidden>
+                            <label class="calendar-time">
+                                <span>From</span>
+                                <input type="time" id="calendar-start-time" step="60">
+                            </label>
+                            <label class="calendar-time">
+                                <span>To</span>
+                                <input type="time" id="calendar-stop-time" step="60">
+                            </label>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>

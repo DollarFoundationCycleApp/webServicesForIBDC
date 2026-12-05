@@ -1,183 +1,280 @@
-// IBDC server protobuff v0.2.1, 2026-09-27
-
+// IBDC server protobuf definitions, version 0.2.1 (2026-09-27).
 syntax = "proto3";
 
+// Generated Java types live in the IBDCServer.Server package.
 package IBDCServer.Server;
 
-// Message sent from the Mobile Application to the Server.
+// Envelope for a request sent by the mobile app. Exactly one payload is set.
 message AppToServer {
   oneof payload {
+    // Report a new incident with its photos and optional vehicle details.
     SubmitIncidentRequest submit_incident_request = 1;
+    // Authenticate using a username/email and a password hash or token.
     UserAuthRequest user_auth_request = 2;
   }
 }
 
-// Message sent from the Server to the Mobile Application.
+// Envelope for a reply sent to the mobile app. Exactly one payload is set.
 message ServerToApp {
   oneof payload {
+    // Result of an incident submission.
     SubmitIncidentResponse submit_incident_response = 1;
+    // Result of an authentication attempt.
     UserAuthResponse user_auth_response = 2;
+    // Error returned for unknown or malformed requests.
     ServerErrorResponse error_response = 3;
   }
 }
 
-// Message sent from the Web Front to the Server.
+// Envelope for a request sent by the web front end. Exactly one payload is set.
 message WebToServer {
   oneof payload {
+    // Fetch a page of incidents, optionally filtered by privacy settings.
     FetchIncidentsRequest fetch_incidents_request = 1;
+    // Authenticate a web user; the same message is used by the mobile app.
     UserAuthRequest user_auth_request = 2;
+    // Fetch points for the incident heatmap within a geographic/time window.
     HeatmapDataRequest heatmap_data_request = 3;
+    // Fetch the ranked repeat-offender list for the admin analytics view.
     FetchRepeatOffendersRequest fetch_repeat_offenders_request = 4;
+    // Fetch the incident timeline for one repeat offender.
     FetchOffenderHistoryRequest fetch_offender_history_request = 5;
   }
 }
 
-// Message sent from the Server to the Web Front.
+// Envelope for a reply sent to the web front end. Exactly one payload is set.
 message ServerToWeb {
   oneof payload {
+    // Page of incidents matching a fetch request.
     FetchIncidentsResponse fetch_incidents_response = 1;
+    // Result of an authentication attempt.
     UserAuthResponse user_auth_response = 2;
+    // Aggregated heatmap points for the requested window.
     HeatmapDataResponse heatmap_data_response = 3;
+    // Error returned for unknown or malformed requests.
     ServerErrorResponse error_response = 4;
+    // Ranked repeat offenders with summary metrics.
     FetchRepeatOffendersResponse fetch_repeat_offenders_response = 5;
+    // Incident timeline for a single repeat offender.
     FetchOffenderHistoryResponse fetch_offender_history_response = 6;
   }
 }
 
-// Transmitted when an end-user submits an incident report to the web service.
+// Request to store a newly reported incident.
 message SubmitIncidentRequest {
-  string user_id = 1;                       // ID of the reporting user
-  Incident incident = 2;                    // Incident payload
-  repeated IncidentPhoto photos = 3;        // Image assets linked to the event
-  OffenderVehicle vehicle_info = 4;         // Optional driver/vehicle report details
+  // ID of the account that reported the incident.
+  string user_id = 1;
+  // Sensor and location data from the mobile app.
+  Incident incident = 2;
+  // Zero or more image assets belonging to the incident.
+  repeated IncidentPhoto photos = 3;
+  // Optional driver and vehicle details for repeat-offender analytics.
+  OffenderVehicle vehicle_info = 4;
 }
 
+// Result of storing a submitted incident.
 message SubmitIncidentResponse {
+  // True when the incident (and its linked assets) was stored.
   bool success = 1;
-  uint64 server_incident_id = 2;            // Server-assigned tracking ID
+  // Server-assigned incident ID used to link photos and vehicles; 0 on failure.
+  uint64 server_incident_id = 2;
+  // Human-readable outcome, suitable for display in the client.
   string message = 3;
+  // Time the server produced this response, in milliseconds since the epoch.
   uint64 timestamp_ms = 4;
 }
 
-// Full Incident payload merging embedded BLE data and phone sensor data.
+// Incident payload merging data from the embedded board and the phone.
 message Incident {
-  uint32 device_event_id = 1;               // Original event_id from embedded board
-  uint64 timestamp_ms = 2;                  // Incident timestamp (UTC)
-  Location location = 3;                    // GPS coordinates from mobile app
-  uint32 distance_cm = 4;                   // Distance to object from embedded sensor (Could be removed)
-  uint32 time_offset_ms = 5;                // Sensor offset time in ms (Could be removed)
-  bool is_anonymized = 6;                   // Flag denoting sensitive info stripping
+  // Original event ID assigned by the embedded board; unique only per user.
+  uint32 device_event_id = 1;
+  // Incident timestamp in UTC, in milliseconds since the epoch.
+  uint64 timestamp_ms = 2;
+  // GPS coordinates reported by the mobile app.
+  Location location = 3;
+  // Distance to the detected object from the embedded sensor, in centimeters.
+  // Reserved for removal in a future protocol version.
+  uint32 distance_cm = 4;
+  // Embedded sensor time offset in milliseconds.
+  // Reserved for removal in a future protocol version.
+  uint32 time_offset_ms = 5;
+  // True when sensitive fields have been stripped for privacy.
+  bool is_anonymized = 6;
 }
 
-// Incident image asset details.
+// A single image asset attached to an incident.
 message IncidentPhoto {
-  uint32 image_index = 1;                   // Zero-based index within event
-  string format = 2;                        // e.g., "JPEG", "PNG"
-  bytes image_data = 3;                     // Reassembled binary image payload
-  bool contains_sensitive_data = 4;         // Flagged if pending anonymization
+  // Zero-based index of this image within the incident.
+  uint32 image_index = 1;
+  // Image format, for example "JPEG" or "PNG".
+  string format = 2;
+  // Reassembled binary image payload.
+  bytes image_data = 3;
+  // True when the image is flagged for anonymization.
+  bool contains_sensitive_data = 4;
 }
 
-// Driver/Vehicle tracking metadata for repeat offender analytics.
+// Driver and vehicle metadata used for repeat-offender analytics.
+// Individual fields may be empty when the reporter did not supply them.
 message OffenderVehicle {
-  string license_plate = 1;                 // Raw or normalized license plate string
-  string state_or_region = 2;               // Vehicle jurisdiction
+  // Raw or normalized license plate string.
+  string license_plate = 1;
+  // Vehicle jurisdiction (state or region).
+  string state_or_region = 2;
+  // Vehicle manufacturer.
   string vehicle_make = 3;
+  // Vehicle model.
   string vehicle_model = 4;
+  // Vehicle color.
   string vehicle_color = 5;
 }
 
+// Geographic position of an incident reported by the phone.
 message Location {
+  // Latitude in decimal degrees.
   double latitude = 1;
+  // Longitude in decimal degrees.
   double longitude = 2;
+  // Reported GPS accuracy in meters.
   float accuracy_meters = 3;
 }
 
+// Request a page of incidents for an account.
 message FetchIncidentsRequest {
+  // ID of the account whose incidents are requested.
   string user_id = 1;
+  // Maximum number of incidents to return in this page.
   uint32 limit = 2;
+  // Number of matching incidents to skip before returning results.
   uint32 offset = 3;
-  bool include_anonymized_only = 4;        // Enforce privacy filters
+  // When true, return only anonymized incidents to enforce privacy filters.
+  bool include_anonymized_only = 4;
 }
 
+// A page of incidents matching a fetch request.
 message FetchIncidentsResponse {
+  // Incident records in the requested page, newest first.
   repeated Incident incidents = 1;
+  // Total number of matching incidents before pagination.
   uint32 total_count = 2;
 }
 
+// Request aggregated heatmap points within a geographic and time window.
 message HeatmapDataRequest {
+  // Southern bound of the bounding box, in decimal degrees.
   double min_latitude = 1;
+  // Northern bound of the bounding box, in decimal degrees.
   double max_latitude = 2;
+  // Western bound of the bounding box, in decimal degrees.
   double min_longitude = 3;
+  // Eastern bound of the bounding box, in decimal degrees.
   double max_longitude = 4;
+  // Start of the requested time window, in milliseconds since the epoch.
   uint64 start_timestamp_ms = 5;
+  // End of the requested time window, in milliseconds since the epoch.
   uint64 end_timestamp_ms = 6;
 }
 
+// One aggregated point plotted on the heatmap.
 message HeatmapPoint {
+  // Latitude of the point, in decimal degrees.
   double latitude = 1;
+  // Longitude of the point, in decimal degrees.
   double longitude = 2;
-  uint32 weight = 3;                        // Aggregated density/severity score
+  // Aggregated density or severity score used to color the point.
+  uint32 weight = 3;
 }
 
+// Heatmap points for the requested window.
 message HeatmapDataResponse {
+  // All plotted points; an empty list means no incidents matched.
   repeated HeatmapPoint points = 1;
 }
 
-// Request top repeat offenders (e.g., for Admin dashboard analytics view)
+// Request the top repeat offenders for the admin analytics view.
 message FetchRepeatOffendersRequest {
-  uint32 min_incident_count = 1;            // Filter for drivers with >= N reported incidents
-  uint32 limit = 2;                         // Number of records to return
-  uint32 offset = 3;                        // Pagination offset
-  string state_or_region_filter = 4;        // Optional filter by state/jurisdiction
+  // Include only vehicles with at least this many reported incidents.
+  uint32 min_incident_count = 1;
+  // Maximum number of offender records to return.
+  uint32 limit = 2;
+  // Number of matching offender records to skip.
+  uint32 offset = 3;
+  // Optional jurisdiction filter; empty means all jurisdictions.
+  string state_or_region_filter = 4;
 }
 
-// Response containing a ranked list of repeat offenders
+// Ranked repeat offenders matching a fetch request.
 message FetchRepeatOffendersResponse {
+  // Offender summaries in rank order.
   repeated RepeatOffenderSummary offenders = 1;
+  // Total number of matching offenders before pagination.
   uint32 total_count = 2;
 }
 
-// Aggregated metrics for a single offending vehicle
+// Aggregated metrics for a single offending vehicle.
 message RepeatOffenderSummary {
-  string license_plate = 1;                 // License plate identifier
-  string state_or_region = 2;               // Jurisdiction
-  uint32 total_incidents = 3;               // Total reported incidents across all users
-  uint64 first_seen_timestamp_ms = 4;       // UTC timestamp of first reported incident
-  uint64 last_seen_timestamp_ms = 5;        // UTC timestamp of most recent incident
+  // License plate identifying the vehicle.
+  string license_plate = 1;
+  // Vehicle jurisdiction (state or region).
+  string state_or_region = 2;
+  // Total incidents reported for this vehicle across all users.
+  uint32 total_incidents = 3;
+  // UTC timestamp of the first reported incident, in milliseconds.
+  uint64 first_seen_timestamp_ms = 4;
+  // UTC timestamp of the most recent incident, in milliseconds.
+  uint64 last_seen_timestamp_ms = 5;
+  // Vehicle manufacturer.
   string vehicle_make = 6;
+  // Vehicle model.
   string vehicle_model = 7;
+  // Vehicle color.
   string vehicle_color = 8;
 }
 
-// Request detailed incident timeline for a specific repeat offender
+// Request the detailed incident timeline for one repeat offender.
 message FetchOffenderHistoryRequest {
+  // License plate identifying the vehicle.
   string license_plate = 1;
+  // Jurisdiction that disambiguates plates across regions.
   string state_or_region = 2;
+  // Maximum number of incidents to return in this page.
   uint32 limit = 3;
+  // Number of matching incidents to skip before returning results.
   uint32 offset = 4;
 }
 
-// Response with specific incident records attached to a single license plate
+// Incident records attached to a single repeat offender.
 message FetchOffenderHistoryResponse {
+  // Summary metrics for the requested offender.
   RepeatOffenderSummary offender_info = 1;
-  repeated Incident incidents = 2;          // Associated incidents (geolocations, timestamps)
+  // Associated incidents, including their locations and timestamps.
+  repeated Incident incidents = 2;
 }
 
-// User authentication related requests
-
+// Authentication request shared by the mobile app and the web front end.
 message UserAuthRequest {
+  // Username or email address of the account.
   string username_or_email = 1;
-  string auth_token_or_hash = 2;            // Secure auth token/credential
+  // Password hash or authentication token supplied by the client.
+  string auth_token_or_hash = 2;
 }
 
+// Result of an authentication attempt.
 message UserAuthResponse {
+  // True when the supplied credentials produced a valid session.
   bool authenticated = 1;
+  // ID of the authenticated account; empty when authentication failed.
   string user_id = 2;
+  // Session token to present with later requests; empty on failure.
   string session_token = 3;
-  bool is_admin = 4;                        // Set true for Admin accounts
+  // True when the account has administrator privileges.
+  bool is_admin = 4;
 }
 
+// Error returned when a request cannot be handled.
 message ServerErrorResponse {
+  // Numeric error code, using HTTP-style values such as 400 for a bad request.
   uint32 error_code = 1;
+  // Human-readable description of the failure.
   string error_message = 2;
 }
